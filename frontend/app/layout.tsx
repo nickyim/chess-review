@@ -1,15 +1,16 @@
 import './globals.css'
 import { ReactNode } from 'react'
-import { Provider } from 'react-redux'
-import { store } from '@/lib/store'
+import Providers from '@/components/Providers'
+import Navbar from '@/components/Navbar'
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
       <body>
-        <Provider store={store}>
-          {children}
-        </Provider>
+        <Providers>
+          <Navbar />
+          <main>{children}</main>
+        </Providers>
       </body>
     </html>
   )
