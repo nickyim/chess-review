@@ -1,0 +1,40 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# ─── DEPENDENCIES ────────────────────────────────
+node_modules/
+.pnp/
+.pnp.*
+.yarn/*
+!.yarn/patches/
+!.yarn/plugins/
+!.yarn/releases/
+!.yarn/versions/
+
+# ─── BUILD OUTPUT ────────────────────────────────
+.next/
+out/
+build/
+dist/
+
+# ─── TESTING ─────────────────────────────────────
+coverage/
+
+# ─── ENV & SECRETS ───────────────────────────────
+.env*
+*.pem
+
+# ─── LOGS & DEBUG FILES ──────────────────────────
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ─── SYSTEM FILES ────────────────────────────────
+.DS_Store
+
+# ─── VERCEL ──────────────────────────────────────
+.vercel/
+
+# ─── TYPESCRIPT ──────────────────────────────────
+*.tsbuildinfo
+next-env.d.ts
