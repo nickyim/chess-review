@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from db import get_user_by_id
 from core.auth import create_user_token, get_current_user
 
-router = APIRouter()
+router = APIRouter(prefix="/api/auth", tags=["Auth"])
 
 class CreateUserRequest(BaseModel):
     email: str
@@ -14,7 +14,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
 
-@router.post("/api/auth/create-user", response_model=TokenResponse)
+@router.post("/create-user", response_model=TokenResponse)
 async def create_user(request: CreateUserRequest):
     """Create a new user and return a JWT token"""
     from db import User
@@ -43,7 +43,7 @@ async def create_user(request: CreateUserRequest):
     finally:
         db.close()
 
-@router.get("/api/auth/me")
+@router.get("/me")
 async def get_current_user_info(current_user = Depends(get_current_user)):
     """Get current user information"""
     return {
