@@ -20,7 +20,7 @@ Chess Review is a full-stack web app for uploading, analyzing, and storing chess
 ### 1. Clone the Repository
 
 ```bash
-git clone https://github.com/your-username/chess-review.git
+git clone https://github.com/nickyim/chess-review.git
 cd chess-review
 ```
 
