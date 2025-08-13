@@ -4,7 +4,7 @@ from db import save_game, get_user_games
 from core.auth import get_current_user
 from analysis.run import run_analysis
 
-router = APIRouter(prefix="/api", tags=["Game"])
+router = APIRouter(tags=["Game"])
 
 class GameUploadRequest(BaseModel):
     pgn: str = Field(..., description="PGN of the chess game")

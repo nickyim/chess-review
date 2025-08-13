@@ -1,11 +1,10 @@
-# backend/main.py
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from api.routes import router
+from api.routes import router  # This includes /api/auth and /api/game
 
 app = FastAPI(title="Chess Review API", version="1.0.0")
 
-# CORS config to allow frontend requests
+# CORS config (allowing local frontend dev)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
@@ -14,7 +13,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount API routes
+# Include all /api/... routes
 app.include_router(router)
 
 @app.get("/")

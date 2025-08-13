@@ -28,7 +28,7 @@ export default function GameInput() {
     setMessage('')
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/upload`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -89,7 +89,7 @@ export default function GameInput() {
           disabled={isLoading || !session?.backendToken}
           className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 disabled:bg-gray-400 mt-4"
         >
-          {isLoading ? 'Uploading...' : 'Upload Game'}
+          {isLoading ? 'Analyzing...' : 'Analyze Game'}
         </button>
       </form>
 

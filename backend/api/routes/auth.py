@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from db import get_user_by_id
 from core.auth import create_user_token, get_current_user
 
-router = APIRouter(prefix="/api/auth", tags=["Auth"])
+router = APIRouter(tags=["Auth"])
 
 class CreateUserRequest(BaseModel):
     email: str
