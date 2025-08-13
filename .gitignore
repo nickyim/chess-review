@@ -71,4 +71,4 @@ alembic/
 __docker_cache__/
 
 # ─── Stockfish Binary ─────────────────────────────
-backend/engine/bin/
+bin/stockfish
