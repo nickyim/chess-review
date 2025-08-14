@@ -22,6 +22,17 @@
   }
 }
 
+@layer base {
+  button,
+  a,
+  [role="button"],
+  input[type="button"],
+  input[type="submit"],
+  input[type="reset"] {
+    @apply cursor-pointer;
+  }
+}
+
 body {
   background: var(--background);
   color: var(--foreground);

@@ -8,7 +8,7 @@ type Game = {
   user_id: number
   pgn: string
   fen: string
-  game_url: string
+  url: string
   created_at: string
 }
 
@@ -68,7 +68,7 @@ export default function GameHistory() {
     if (game.fen) {
       return 'FEN Position'
     }
-    if (game.game_url) {
+    if (game.url) {
       return 'Imported Game'
     }
     return 'Chess Game'
@@ -121,9 +121,9 @@ export default function GameHistory() {
             >
               <p className="font-medium">{getGameSummary(game)}</p>
               <p className="text-sm text-gray-500">{formatDate(game.created_at)}</p>
-              {game.game_url && (
+              {game.url && (
                 <a 
-                  href={game.game_url} 
+                  href={game.url} 
                   target="_blank" 
                   rel="noopener noreferrer"
                   className="text-sm text-blue-600 hover:underline"

@@ -28,7 +28,7 @@ export default function GameInput() {
     setMessage('')
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/analyze`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/games/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
