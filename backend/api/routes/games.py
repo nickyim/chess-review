@@ -1,10 +1,11 @@
-# backend/api/routes/games.py
 from datetime import datetime
+import json
 from fastapi import APIRouter, Depends, status, HTTPException
 from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
+from db.models import Game
 from core.auth import get_current_user
 from db.database import get_db
 from db.crud import (
@@ -34,19 +35,28 @@ class GameCreate(BaseModel):
 
 class GameOut(BaseModel):
     id: int
-    pgn: Optional[str] = None
     fen: Optional[str] = None
+    pgn: Optional[str] = None
     url: Optional[str] = None
     created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
 
+
 class GameListOut(BaseModel):
     games: List[GameOut]
 
     class Config:
         from_attributes = True
+
+
+class PublicGameOut(BaseModel):
+    id: int
+    fen: Optional[str] = None
+    pgn: Optional[str] = None
+    created_at: Optional[datetime] = None
+    analysis: Optional[dict] = None
 
 class AnalyzeRequest(BaseModel):
     pgn: Optional[str] = None
@@ -67,9 +77,7 @@ class AnalyzeResponse(BaseModel):
     url: Optional[str]
     analysis: dict
 
-# ----------------------
-# Routes
-# ----------------------
+# ---------- PRIVATE ROUTES ----------
 @router.get("", response_model=GameListOut)
 async def list_games(
     db: Session = Depends(get_db),
@@ -78,31 +86,59 @@ async def list_games(
     games = get_user_games(db, current_user.id)
     return {"games": [GameOut.model_validate(g) for g in games]}
 
-@router.post("", status_code=status.HTTP_201_CREATED, response_model=GameOut)
-async def create_game(
-    body: GameCreate,
-    db: Session = Depends(get_db),
-    current_user=Depends(get_current_user)
-):
-    game_id = save_game(
-        db=db,
-        user_id=current_user.id,
-        pgn=body.pgn,
-        fen=body.fen,
-        url=body.url
-    )
-    return GameOut.model_validate(get_game_by_id(db, game_id))
 
 @router.get("/{game_id}", response_model=GameOut)
-async def get_game(
+async def get_private_game(
     game_id: int,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user)
 ):
+    """Private route — only game owner can see."""
     game = get_game_by_id(db, game_id)
     if not game or game.user_id != current_user.id:
         raise HTTPException(status_code=404, detail="Game not found")
     return GameOut.model_validate(game)
+
+
+# ---------- PUBLIC ROUTE ----------
+@router.get("/public/{game_id}", response_model=PublicGameOut)
+async def get_public_game(game_id: int, db: Session = Depends(get_db)):
+    game = (
+        db.query(Game)
+        .options(joinedload(Game.analyses))
+        .filter(Game.id == game_id)
+        .first()
+    )
+
+    if not game:
+        print(f"No game found for ID {game_id}")
+        games = db.query(Game).all()
+        print(f"All games in DB: {[g.id for g in games]}")
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    analysis_data = None
+    if game.analyses:
+        raw = game.analyses[0].data
+        if isinstance(raw, str):
+            try:
+                analysis_data = json.loads(raw)
+            except json.JSONDecodeError:
+                analysis_data = None
+        elif isinstance(raw, dict):
+            analysis_data = raw
+
+    # Optional: enforce public visibility
+    # if not game.is_public:
+    #     raise HTTPException(status_code=403, detail="This game is private")
+
+
+    return PublicGameOut(
+        id=game.id,
+        fen=game.fen,
+        pgn=game.pgn,
+        created_at=game.created_at,
+        analysis=analysis_data
+    )
 
 @router.post("/analyze", response_model=AnalyzeResponse)
 async def analyze_and_save(
@@ -110,7 +146,7 @@ async def analyze_and_save(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user)
 ):
-    # 1. Save game
+    # Save game directly without None checks
     game_id = save_game(
         db=db,
         user_id=current_user.id,
@@ -120,10 +156,20 @@ async def analyze_and_save(
     )
     game = get_game_by_id(db, game_id)
 
-    # 2. Run analysis
-    analysis_result = run_analysis(pgn=game.pgn, fen=game.fen)
+    # Run analysis
+    try:
+        analysis_result = run_analysis(
+            pgn=game.pgn,
+            fen=game.fen
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re:
+        raise HTTPException(status_code=500, detail=str(re))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
 
-    # 3. Save analysis in DB
+    # Save analysis
     save_analysis(db, game_id=game_id, data=analysis_result)
 
     return {

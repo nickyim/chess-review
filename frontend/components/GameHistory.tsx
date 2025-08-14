@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { useSession } from 'next-auth/react'
+import Link from 'next/link';
 
 type Game = {
   id: number
@@ -25,7 +26,7 @@ export default function GameHistory() {
     setError('')
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/games`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/games`, {
         headers: {
           'Authorization': `Bearer ${session.backendToken}`,
         },
@@ -115,23 +116,23 @@ export default function GameHistory() {
       ) : (
         <ul className="space-y-2">
           {games.map((game) => (
-            <li
-              key={game.id}
-              className="border p-3 rounded hover:bg-gray-100 cursor-pointer"
-            >
-              <p className="font-medium">{getGameSummary(game)}</p>
-              <p className="text-sm text-gray-500">{formatDate(game.created_at)}</p>
-              {game.url && (
-                <a 
-                  href={game.url} 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  className="text-sm text-blue-600 hover:underline"
-                >
-                  View Original Game
-                </a>
-              )}
-            </li>
+            <Link key={game.id} href={`/games/${game.id}`}>
+              <li className="border p-3 rounded hover:bg-gray-100 cursor-pointer">
+                <p className="font-medium">{getGameSummary(game)}</p>
+                <p className="text-sm text-gray-500">{formatDate(game.created_at)}</p>
+                {game.url && (
+                  <a 
+                    href={game.url} 
+                    target="_blank" 
+                    rel="noopener noreferrer"
+                    className="text-sm text-blue-600 hover:underline"
+                    onClick={(e) => e.stopPropagation()} // so it doesn't trigger the Link
+                  >
+                    View Original Game
+                  </a>
+                )}
+              </li>
+            </Link>
           ))}
         </ul>
       )}

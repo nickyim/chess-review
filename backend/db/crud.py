@@ -1,6 +1,6 @@
 from sqlalchemy.orm import Session
 from .models import User, Game, Analysis
-from datetime import datetime
+from typing import Optional
 import json
 
 # ----------------------
@@ -13,9 +13,25 @@ def get_user_by_id(db: Session, user_id: int):
 # ----------------------
 # Game CRUD
 # ----------------------
-def save_game(db: Session, user_id: int, pgn=None, fen=None, url=None) -> int:
-    """Save a new game and return its ID"""
-    game = Game(user_id=user_id, pgn=pgn, fen=fen, url=url)
+def save_game(
+    db: Session,
+    user_id: int,
+    pgn: Optional[str] = None,
+    fen: Optional[str] = None,
+    url: Optional[str] = None
+) -> int:
+    """
+    Save a game to the database.
+    Only sets non-empty fields (avoids overwriting with None).
+    """
+    # Build dictionary of provided values, excluding None/empty strings
+    fields = {
+        "user_id": user_id,
+        **{k: v for k, v in {"pgn": pgn, "fen": fen, "url": url}.items() if v}
+    }
+
+    # Create and save
+    game = Game(**fields)
     db.add(game)
     db.commit()
     db.refresh(game)
@@ -34,7 +50,7 @@ def get_game_by_id(db: Session, game_id: int):
 # ----------------------
 def save_analysis(db: Session, game_id: int, data: dict) -> int:
     """Save analysis for a given game"""
-    analysis = Analysis(game_id=game_id, data=json.dumps(data))
+    analysis = Analysis(game_id=game_id, data=data)
     db.add(analysis)
     db.commit()
     db.refresh(analysis)

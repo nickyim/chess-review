@@ -1,0 +1,78 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { Chess } from 'chess.js'
+import type { ChessboardOptions } from 'react-chessboard'
+
+const Chessboard = dynamic(
+  () => import('react-chessboard').then((mod) => mod.Chessboard),
+  { ssr: false }
+)
+
+interface ChessBoardProps {
+  fen?: string
+  onMove?: (fen: string) => void
+  squareStyles?: Record<string, React.CSSProperties> // <— styles per-square (for Hint)
+}
+
+export default function ChessBoard({ fen, onMove, squareStyles }: ChessBoardProps) {
+  const [game, setGame] = useState(new Chess())
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const orientationLocked = useRef(false)
+
+  const orientationFromFen = (fenString: string) => {
+    try {
+      const parts = fenString.trim().split(' ')
+      return parts[1] === 'b' ? 'black' : 'white'
+    } catch {
+      return 'white'
+    }
+  }
+
+  useEffect(() => {
+    if (fen) {
+      const g = new Chess()
+      try {
+        g.load(fen)
+        setGame(g)
+        if (!orientationLocked.current) {
+          setOrientation(orientationFromFen(fen))
+          orientationLocked.current = true
+        }
+      } catch (e) {
+        console.error('Invalid FEN:', e)
+      }
+    }
+  }, [fen])
+
+  // Keep a permissive handler signature to avoid TS mismatch with lib types
+  const onDrop = ({ sourceSquare, targetSquare }: any) => {
+    if (!targetSquare) return false
+    const g = new Chess(game.fen())
+    const mv = g.move({ from: sourceSquare, to: targetSquare, promotion: 'q' })
+    if (!mv) return false
+    setGame(g)
+    onMove?.(g.fen())
+    return true
+  }
+
+  const options: ChessboardOptions = {
+    position: game.fen(),
+    boardOrientation: orientation,
+    showNotation: true,
+    animationDurationInMs: 300,
+    allowDragging: true,
+    onPieceDrop: onDrop,
+    squareStyles: squareStyles || {},
+    boardStyle: {
+      width: 'min(90vw, 640px)',
+      height: 'min(90vw, 640px)',
+      margin: '0 auto',
+      borderRadius: '8px',
+      boxShadow: '0 2px 10px rgba(0,0,0,0.5)',
+    },
+  }
+
+  return <Chessboard options={options} />
+}

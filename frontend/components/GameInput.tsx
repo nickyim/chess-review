@@ -28,7 +28,7 @@ export default function GameInput() {
     setMessage('')
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'}/api/games/analyze`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/games/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -42,14 +42,14 @@ export default function GameInput() {
       })
 
       if (response.ok) {
-        setMessage('✅ Game uploaded successfully!')
-        // Clear form
-        setPgn('')
-        setFen('')
-        setUrl('')
-      } else {
-        const error = await response.text()
-        setMessage(`❌ Upload failed: ${error}`)
+        const data = await response.json(); // backend should return { id: number, ... }
+        setMessage('✅ Game uploaded successfully!');
+        setPgn('');
+        setFen('');
+        setUrl('');
+      
+        // Redirect to the analysis page for this game
+        window.location.href = `/games/${data.id}`;
       }
     } catch (error) {
       setMessage(`❌ Error: ${error}`)
