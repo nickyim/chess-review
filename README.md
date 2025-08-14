@@ -128,8 +128,6 @@ backend/
 
 All routes use **JWT Bearer Auth** via `Authorization: Bearer <token>` header.
 
-All routes use **JWT Bearer Auth** via `Authorization: Bearer <token>` header.
-
 ---
 
 ## ✅ To-Do
