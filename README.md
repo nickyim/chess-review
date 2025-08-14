@@ -121,10 +121,12 @@ backend/
 
 | Endpoint                | Method | Description                     |
 |-------------------------|--------|---------------------------------|
-| `/api/auth/create-user` | POST   | Create or log in user           |
+| `/api/auth/register` | POST   | Register user           |
 | `/api/auth/me`          | GET    | Get authenticated user info     |
-| `/api/analyze`          | POST   | Upload & analyze chess game     |
-| `/api/games`            | GET    | Get user’s game history         |
+| `/api/games/analyze`          | POST   | Upload & analyze chess game     |
+| `/api/games/public/{game_id}`            | GET    | Get user’s public game history         |
+
+All routes use **JWT Bearer Auth** via `Authorization: Bearer <token>` header.
 
 All routes use **JWT Bearer Auth** via `Authorization: Bearer <token>` header.
 
