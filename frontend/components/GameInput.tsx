@@ -1,109 +1,165 @@
 'use client'
 
-import { useState } from 'react'
-import { useSession } from 'next-auth/react'
+import React, { useState } from 'react'
+import { useSelector } from 'react-redux'
+import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
 
-export default function GameInput() {
-  const { data: session } = useSession()
+interface GameInputProps {
+  onGameSubmitted?: (gameId: number) => void
+}
+
+export default function GameInput({ onGameSubmitted }: GameInputProps) {
   const [pgn, setPgn] = useState('')
   const [fen, setFen] = useState('')
   const [url, setUrl] = useState('')
-  const [isLoading, setIsLoading] = useState(false)
-  const [message, setMessage] = useState('')
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [success, setSuccess] = useState<string | null>(null)
+  const user = useSelector(selectUser)
+  const accessToken = useSelector(selectAccessToken)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     
-    if (!session?.backendToken) {
-      setMessage('❌ Not authenticated with backend')
+    if (!user || !accessToken) {
+      setError('Please log in to submit games')
       return
     }
 
     if (!pgn && !fen && !url) {
-      setMessage('❌ Please provide PGN, FEN, or URL')
+      setError('Please provide at least one of: PGN, FEN, or URL')
       return
     }
 
-    setIsLoading(true)
-    setMessage('')
+    setIsSubmitting(true)
+    setError(null)
+    setSuccess(null)
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/games/analyze`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/analyze`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.backendToken}`,
+          'Authorization': `Bearer ${accessToken}`,
         },
+        credentials: 'include',
         body: JSON.stringify({
-          pgn: pgn || '',
-          fen: fen || '',
-          url: url || '',
+          pgn: pgn || undefined,
+          fen: fen || undefined,
+          url: url || undefined,
         }),
       })
 
-      if (response.ok) {
-        const data = await response.json(); // backend should return { id: number, ... }
-        setMessage('✅ Game uploaded successfully!');
-        setPgn('');
-        setFen('');
-        setUrl('');
-      
-        // Redirect to the analysis page for this game
-        window.location.href = `/games/${data.id}`;
+      if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ detail: 'Failed to submit game' }))
+        throw new Error(errorData.detail || 'Failed to submit game')
       }
-    } catch (error) {
-      setMessage(`❌ Error: ${error}`)
+
+      const data = await response.json()
+      setSuccess('Game submitted successfully!')
+      
+      // Clear form
+      setPgn('')
+      setFen('')
+      setUrl('')
+      
+      // Call callback if provided
+      if (onGameSubmitted && data.game_id) {
+        onGameSubmitted(data.game_id)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to submit game')
     } finally {
-      setIsLoading(false)
+      setIsSubmitting(false)
     }
   }
 
+  if (!user) {
+    return (
+      <div className="p-4">
+        <p className="text-gray-500">Please log in to submit games for analysis.</p>
+      </div>
+    )
+  }
+
   return (
-    <section className="space-y-4">
-      <form onSubmit={handleSubmit}>
-        <textarea
-          placeholder="Paste PGN here..."
-          className="w-full h-32 border p-3 rounded"
-          value={pgn}
-          onChange={(e) => setPgn(e.target.value)}
-        />
+    <div className="p-4">
+      <h2 className="text-xl font-semibold mb-4">Submit Game for Analysis</h2>
+      
+      {error && (
+        <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
+          {error}
+        </div>
+      )}
+      
+      {success && (
+        <div className="bg-green-100 border border-green-400 text-green-700 px-4 py-3 rounded mb-4">
+          {success}
+        </div>
+      )}
 
-        <input
-          type="text"
-          placeholder="Or enter FEN..."
-          className="w-full border p-3 rounded mt-4"
-          value={fen}
-          onChange={(e) => setFen(e.target.value)}
-        />
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="pgn" className="block text-sm font-medium text-gray-700 mb-2">
+            PGN (Portable Game Notation)
+          </label>
+          <textarea
+            id="pgn"
+            value={pgn}
+            onChange={(e) => setPgn(e.target.value)}
+            placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5..."
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+            rows={4}
+          />
+          <p className="text-xs text-gray-500 mt-1">
+            Paste the full PGN of your game here
+          </p>
+        </div>
 
-        <input
-          type="text"
-          placeholder="Or import from Chess.com game URL..."
-          className="w-full border p-3 rounded mt-4"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-        />
+        <div>
+          <label htmlFor="fen" className="block text-sm font-medium text-gray-700 mb-2">
+            FEN (Forsyth-Edwards Notation)
+          </label>
+          <input
+            type="text"
+            id="fen"
+            value={fen}
+            onChange={(e) => setFen(e.target.value)}
+            placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+          />
+          <p className="text-xs text-gray-500 mt-1">
+            Enter a specific position in FEN notation
+          </p>
+        </div>
 
-        <button 
-          type="submit"
-          disabled={isLoading || !session?.backendToken}
-          className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 disabled:bg-gray-400 mt-4"
-        >
-          {isLoading ? 'Analyzing...' : 'Analyze Game'}
-        </button>
+        <div>
+          <label htmlFor="url" className="block text-sm font-medium text-gray-700 mb-2">
+            Game URL
+          </label>
+          <input
+            type="url"
+            id="url"
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://www.chess.com/game/..."
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+          />
+          <p className="text-xs text-gray-500 mt-1">
+            Link to a game on Lichess, Chess.com, or other chess platforms
+          </p>
+        </div>
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isSubmitting ? 'Submitting...' : 'Submit for Analysis'}
+          </button>
+        </div>
       </form>
-
-      {message && (
-        <div className={`p-3 rounded ${message.startsWith('✅') ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
-          {message}
-        </div>
-      )}
-
-      {!session?.backendToken && (
-        <div className="bg-yellow-100 text-yellow-800 p-3 rounded">
-          ⚠️ Please sign in to upload games
-        </div>
-      )}
-    </section>
+    </div>
   )
 }

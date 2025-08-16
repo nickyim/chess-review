@@ -1,22 +1,119 @@
-// app/games/[id]/page.tsx
+'use client'
+
+import { useEffect, useState } from 'react'
+import { useParams } from 'next/navigation'
+import { useSelector } from 'react-redux'
+import { selectAccessToken } from '@/lib/slices/authSlice'
 import GameClient from './GameClient'
 
-async function getGameData(id: string) {
-  const API_BASE = process.env.NEXT_PUBLIC_API_URL
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL
 
-  // PUBLIC route fetch — change to /games/{id} if you want private version
-  const res = await fetch(`${API_BASE}/api/games/public/${id}`, {
-    cache: 'no-store', // always fresh
-  })
-
-  if (!res.ok) {
-    throw new Error(`Failed to fetch game ${id}`)
-  }
-
-  return res.json()
+interface Game {
+  id: number
+  pgn?: string
+  fen?: string
+  url?: string
+  created_at: string
+  analyses?: any[]
 }
 
-export default async function GamePageWrapper({ params }: { params: { id: string } }) {
-  const game = await getGameData(params.id)
-  return <GameClient game={game} />
+export default function GamePage() {
+  const params = useParams()
+  const gameId = params.id as string
+  const accessToken = useSelector(selectAccessToken)
+  const [game, setGame] = useState<Game | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    const fetchGame = async () => {
+      if (!gameId || !accessToken) {
+        setLoading(false)
+        return
+      }
+
+      try {
+        setLoading(true)
+        const response = await fetch(`${API_BASE}/api/games/public/${gameId}`, {
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          credentials: 'include',
+        })
+        
+        if (!response.ok) {
+          throw new Error('Failed to fetch game')
+        }
+        
+        const data = await response.json()
+        setGame(data)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Failed to fetch game')
+      } finally {
+        setLoading(false)
+      }
+    }
+
+    fetchGame()
+  }, [gameId, accessToken])
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600 mx-auto"></div>
+          <p className="mt-4 text-gray-600">Loading game...</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (error) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="text-red-600 text-6xl mb-4">⚠️</div>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Error Loading Game</h1>
+          <p className="text-gray-600">{error}</p>
+        </div>
+      </div>
+    )
+  }
+
+  if (!game) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="text-gray-600 text-6xl mb-4">❓</div>
+          <h1 className="text-2xl font-bold text-gray-900 mb-2">Game Not Found</h1>
+          <p className="text-gray-600">The requested game could not be found.</p>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="container mx-auto px-4 py-8">
+      <div className="mb-6">
+        <h1 className="text-3xl font-bold text-gray-900 mb-2">
+          Game #{game.id}
+        </h1>
+        <p className="text-gray-600">
+          Created: {new Date(game.created_at).toLocaleDateString()}
+        </p>
+        {game.url && (
+          <a
+            href={game.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-blue-600 hover:text-blue-800 text-sm"
+          >
+            View Original Game
+          </a>
+        )}
+      </div>
+
+      <GameClient game={game} />
+    </div>
+  )
 }

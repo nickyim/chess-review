@@ -1,33 +1,24 @@
 // middleware.ts
 import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
-import { getToken } from 'next-auth/jwt'
 
 export async function middleware(req: NextRequest) {
-  const token = await getToken({ req, secret: process.env.NEXTAUTH_SECRET })
-
   const { pathname } = req.nextUrl
 
-  // Don't block:
-  // - static files
-  // - auth routes (API and pages)
-  // - public login page
+  // Only allow static files, auth routes, and health checks to pass through
+  // AuthProvider will handle all other redirects in client-side code
   if (
-    pathname.startsWith('/api/auth') ||
+    pathname.startsWith('/api/') ||
     pathname.startsWith('/auth') ||
     pathname.startsWith('/_next') ||
-    pathname === '/favicon.ico'
+    pathname === '/favicon.ico' ||
+    pathname === '/health' ||
+    pathname.includes('.') // Allow all static files
   ) {
     return NextResponse.next()
   }
 
-  // If not logged in, redirect to login page
-  if (!token) {
-    const loginUrl = new URL('/auth', req.url) // ← Make sure you use a *custom login route* (e.g. `/auth`)
-    loginUrl.searchParams.set('callbackUrl', req.url)
-    return NextResponse.redirect(loginUrl)
-  }
-
+  // For all other routes, let them through and AuthProvider will handle authentication
   return NextResponse.next()
 }
 

@@ -6,12 +6,12 @@ Chess Review is a full-stack web app for uploading, analyzing, and storing chess
 
 ## 🛠 Tech Stack
 
-- **Frontend**: Next.js  
+- **Frontend**: Next.js 15 + Redux Toolkit
 - **Backend**: FastAPI (Python)  
-- **Auth**: NextAuth.js + JWT  
-- **Database**: Supabase (PostgreSQL + RLS)  
+- **Auth**: Custom JWT with refresh tokens
+- **Database**: PostgreSQL with SQLAlchemy
 - **Chess Engine**: [Stockfish](https://stockfishchess.org/)  
-- **ORM**: SQLAlchemy
+- **ORM**: SQLAlchemy + Alembic
 
 ---
 
@@ -26,64 +26,99 @@ cd chess-review
 
 ---
 
-### 2. Backend Setup (FastAPI)
+### 2. Quick Setup
 
-#### Create Virtual Environment
+Run the quick start script to set up both backend and frontend:
 
+```bash
+python quick_start.py
+```
+
+This will:
+- Install dependencies for both backend and frontend
+- Create environment files from templates
+- Provide instructions for database setup
+
+---
+
+### 3. Manual Setup
+
+#### Backend Setup (FastAPI)
+
+1. **Create Virtual Environment**
 ```bash
 cd backend
 python3 -m venv venv
-source venv/bin/activate
+source venv/bin/activate  # On Windows: venv\Scripts\activate
 ```
 
-#### Install Dependencies
-
+2. **Install Dependencies**
 ```bash
 pip install -r requirements.txt
 ```
 
-#### Stockfish Setup (macOS Apple Silicon)
-
-1. Download Stockfish for Apple Silicon from:  
-   [https://stockfishchess.org/download/](https://stockfishchess.org/download/)
-
-2. Extract and rename the binary to `stockfish`
-
-3. Move it to:
-
-```
-backend/engine/bin/stockfish
-```
-
-4. Make it executable:
-
+3. **Set up Environment**
 ```bash
-chmod +x backend/engine/bin/stockfish
+# Copy the environment template
+cp env.backend .env
+# Edit .env with your database URL and other settings
 ```
 
-5. Test it:
-
+4. **Database Setup**
 ```bash
-python backend/test_stockfish.py
+# Create database migrations
+alembic revision --autogenerate -m "Initial migration"
+alembic upgrade head
 ```
 
-You should see ✅ "Stockfish is running!"
+5. **Stockfish Setup (macOS Apple Silicon)**
 
-#### Start FastAPI
+   a. Download Stockfish for Apple Silicon from:  
+      [https://stockfishchess.org/download/](https://stockfishchess.org/download/)
 
+   b. Extract and rename the binary to `stockfish`
+
+   c. Move it to:
+   ```
+   backend/engine/bin/stockfish
+   ```
+
+   d. Make it executable:
+   ```bash
+   chmod +x backend/engine/bin/stockfish
+   ```
+
+   e. Test it:
+   ```bash
+   python backend/test_stockfish.py
+   ```
+
+   You should see ✅ "Stockfish is running!"
+
+6. **Start FastAPI**
 ```bash
 uvicorn main:app --reload
 ```
 
 Runs at `http://localhost:8000`
 
----
+#### Frontend Setup (Next.js)
 
-### 3. Frontend Setup (Next.js)
-
+1. **Install Dependencies**
 ```bash
 cd frontend
 npm install
+```
+
+2. **Set up Environment**
+```bash
+# Copy the environment template
+cp env.frontend .env.local
+# Edit .env.local with your settings
+```
+
+3. **Start Development Server**
+```bash
 npm run dev
 ```
 
@@ -91,53 +126,84 @@ Runs at `http://localhost:3000`
 
 ---
 
-## 🔐 Supabase Notes
+## 🔐 Authentication System
 
-- Supabase is used for authentication and database storage.
-- RLS (Row Level Security) can be left **off during development**
-- When deploying to production:
-  - Enable RLS
-  - Use `auth.uid()` to enforce per-user row access
+The app uses a custom JWT-based authentication system with:
+
+- **Access Tokens**: Short-lived (12 minutes) for API requests
+- **Refresh Tokens**: Long-lived (21 days) stored in HTTP-only cookies
+- **Automatic Refresh**: Proactive token refresh before expiry
+- **Idle Timeout**: 15-minute idle timeout with warning modal
+- **Multi-tab Sync**: Authentication state synchronized across browser tabs
+- **Device Management**: Users can view and revoke active sessions
 
 ---
 
-## 📦 Project Structure (Backend)
+## 📁 Project Structure
 
 ```
-backend/
-├── api/              # FastAPI route handlers
-│   ├── routes/
-│   │   ├── auth.py
-│   │   └── game.py
-├── core/             # JWT auth utils
-├── db/               # Models and session logic
-├── engine/           # Stockfish binary + test runner
-├── analysis/         # Game analysis logic
+chess-review/
+├── backend/                 # FastAPI backend
+│   ├── api/routes/         # API endpoints
+│   ├── core/              # Configuration and auth
+│   ├── db/                # Database models and CRUD
+│   ├── engine/            # Stockfish integration
+│   └── main.py            # FastAPI app entry point
+├── frontend/              # Next.js frontend
+│   ├── app/               # App Router pages
+│   ├── components/        # React components
+│   ├── lib/               # Utilities and Redux store
+│   └── types/             # TypeScript definitions
+└── docker-compose.yml     # Docker setup
 ```
 
 ---
 
-## 🧪 API Endpoints
+## 🧪 Testing
 
-| Endpoint                | Method | Description                     |
-|-------------------------|--------|---------------------------------|
-| `/api/auth/register` | POST   | Register user           |
-| `/api/auth/me`          | GET    | Get authenticated user info     |
-| `/api/games/analyze`          | POST   | Upload & analyze chess game     |
-| `/api/games/public/{game_id}`            | GET    | Get user’s public game history         |
+### Backend Tests
+```bash
+cd backend
+python -m pytest
+```
 
-All routes use **JWT Bearer Auth** via `Authorization: Bearer <token>` header.
-
----
-
-## ✅ To-Do
-
-- [ ] Add PGN viewer in frontend  
-- [ ] Support for batch analysis  
-- [ ] Social sharing features
+### Frontend Tests
+```bash
+cd frontend
+npm test
+```
 
 ---
 
-## 📄 License
+## 🚀 Deployment
 
-MIT
+### Environment Variables
+
+**Backend (.env):**
+```env
+DATABASE_URL=postgresql://user:password@host/database
+JWT_SIGNING_KEY=your-secret-key
+COOKIE_SECURE=true
+CORS_ALLOWED_ORIGINS=https://yourdomain.com
+ENVIRONMENT=production
+```
+
+**Frontend (.env.local):**
+```env
+NEXT_PUBLIC_API_BASE_URL=https://api.yourdomain.com
+NEXT_PUBLIC_APP_URL=https://yourdomain.com
+NEXT_PUBLIC_ENV=production
+```
+
+### Docker Deployment
+```bash
+docker-compose up -d
+```
+
+---
+
+## 📚 Documentation
+
+- [JWT Authentication Usage Guide](JWT_AUTH_USAGE.md)
+- [Database Setup Guide](backend/DATABASE_SETUP.md)
+- [API Documentation](http://localhost:8000/docs) (when running)

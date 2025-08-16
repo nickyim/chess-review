@@ -1,7 +1,8 @@
 from sqlalchemy.orm import Session
-from .models import User, Game, Analysis
-from typing import Optional
+from .models import User, Game, Analysis, DeviceSession, RefreshTokenFamily
+from typing import Optional, List
 import json
+from datetime import datetime
 
 # ----------------------
 # User CRUD
@@ -9,6 +10,88 @@ import json
 def get_user_by_id(db: Session, user_id: int):
     """Get user by ID"""
     return db.query(User).filter(User.id == user_id).first()
+
+def get_user_by_email(db: Session, email: str):
+    """Get user by email"""
+    return db.query(User).filter(User.email == email).first()
+
+def create_user(db: Session, email: str, name: str, roles: List[str] = None, tenant_id: str = None):
+    """Create a new user"""
+    user = User(
+        email=email,
+        name=name,
+        roles=roles or [],
+        tenant_id=tenant_id
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+def update_user_last_login(db: Session, user_id: int):
+    """Update user's last login timestamp"""
+    user = get_user_by_id(db, user_id)
+    if user:
+        user.last_login_at = datetime.utcnow()
+        db.commit()
+
+def get_user_device_sessions(db: Session, user_id: int):
+    """Get all active device sessions for a user"""
+    return db.query(DeviceSession).filter(
+        DeviceSession.user_id == user_id,
+        DeviceSession.is_active == True
+    ).order_by(DeviceSession.last_used_at.desc()).all()
+
+# ----------------------
+# Device Session CRUD
+# ----------------------
+def get_device_session_by_id(db: Session, session_id: str):
+    """Get device session by session ID"""
+    return db.query(DeviceSession).filter(DeviceSession.session_id == session_id).first()
+
+def get_device_session_by_refresh_hash(db: Session, refresh_token_hash: str):
+    """Get device session by refresh token hash"""
+    return db.query(DeviceSession).filter(
+        DeviceSession.refresh_token_hash == refresh_token_hash,
+        DeviceSession.is_active == True
+    ).first()
+
+def update_device_session_activity(db: Session, session_id: str):
+    """Update device session last used timestamp"""
+    session = get_device_session_by_id(db, session_id)
+    if session:
+        session.last_used_at = datetime.utcnow()
+        db.commit()
+
+def cleanup_expired_sessions(db: Session):
+    """Clean up expired device sessions"""
+    expired_sessions = db.query(DeviceSession).filter(
+        DeviceSession.expires_at < datetime.utcnow(),
+        DeviceSession.is_active == True
+    ).all()
+    
+    for session in expired_sessions:
+        session.is_active = False
+    
+    db.commit()
+    return len(expired_sessions)
+
+# ----------------------
+# Refresh Token Family CRUD
+# ----------------------
+def get_token_family_by_id(db: Session, family_id: str):
+    """Get refresh token family by family ID"""
+    return db.query(RefreshTokenFamily).filter(RefreshTokenFamily.family_id == family_id).first()
+
+def revoke_token_family(db: Session, family_id: str):
+    """Revoke a refresh token family"""
+    family = get_token_family_by_id(db, family_id)
+    if family:
+        family.is_revoked = True
+        family.revoked_at = datetime.utcnow()
+        db.commit()
+        return True
+    return False
 
 # ----------------------
 # Game CRUD
