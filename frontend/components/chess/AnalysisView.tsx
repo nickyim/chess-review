@@ -22,6 +22,8 @@ interface AnalysisViewProps {
   onHint: () => void
   // Optional best move for current position (UCI like "d2d4")
   bestMoveUci?: string | null
+  // Optional mode override - if not provided, will be determined automatically
+  mode?: 'pgn' | 'fen'
 }
 
 function uciToFromTo(uci: string) {
@@ -48,6 +50,10 @@ export default function AnalysisView({
   activeIndex: initialIdx,
   availableActions,
   bestMoveUci,
+  mode: modeOverride,
+  onShow,
+  onBest,
+  onHint,
 }: AnalysisViewProps) {
   const [baseFen, setBaseFen] = useState(fen)
   const [moves, setMoves] = useState<string[]>(initialMoves || [])
@@ -56,7 +62,8 @@ export default function AnalysisView({
   const [squareStyles, setSquareStyles] = useState<SquareStyles>({})
   const undoStack = useRef<{ moves: string[]; active: number }[]>([])
 
-  const mode: 'pgn' | 'fen' = moves.length > 0 ? 'pgn' : 'fen'
+  // Use mode override if provided, otherwise determine based on initial moves
+  const mode: 'pgn' | 'fen' = modeOverride || (initialMoves.length > 0 ? 'pgn' : 'fen')
 
   useEffect(() => {
     setBaseFen(fen)

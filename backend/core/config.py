@@ -1,12 +1,77 @@
 import os
 import secrets
+from typing import List
 from pydantic_settings import BaseSettings
 
+
 class Settings(BaseSettings):
+    # Database
     DATABASE_URL: str = "postgresql://user:password@localhost/chess_review"
+    
+    # Legacy Secret Key (for backward compatibility)
     SECRET_KEY: str = "dev-secret-key-change-in-production"
+    
+    # JWT Settings
+    JWT_ISSUER: str = "chess-review-api"
+    JWT_AUDIENCE: str = "chess-review-client"
+    JWT_ACCESS_TTL_MINUTES: int = 12  # 12 minutes for access tokens
+    JWT_REFRESH_TTL_DAYS: int = 21  # 21 days for refresh tokens
+    JWT_ABSOLUTE_TTL_HOURS: int = 10  # 10 hours absolute session timeout
+    
+    # JWT Keys (RS256 preferred, fallback to HS256)
+    JWT_PRIVATE_KEY_PEM: str = ""
+    JWT_PUBLIC_KEY_PEM: str = ""
+    JWT_SIGNING_KEY: str = "dev-secret-key-change-in-production"  # Fallback for HS256
+    
+    # Cookie Settings
+    COOKIE_DOMAIN: str = ""
+    COOKIE_SECURE: bool = True
+    COOKIE_SAMESITE: str = "Lax"
+    COOKIE_HTTPONLY: bool = True
+    
+    # CORS Settings
+    CORS_ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:8000"
+    
+    # Security
+    CSRF_SECRET: str = "dev-csrf-secret-change-in-production"
+    RATE_LIMIT_LOGIN_PER_MIN: int = 5
+    RATE_LIMIT_REFRESH_PER_MIN: int = 10
+    
+    # Idle timeout settings (frontend will handle, but backend validates)
+    IDLE_TIMEOUT_MINUTES: int = 15
+    IDLE_WARNING_SECONDS: int = 90
+    
+    # Environment
+    ENVIRONMENT: str = "development"
+    LOG_LEVEL: str = "INFO"
+    
+    # Bot protection (optional)
+    BOT_PROTECTION_SITEKEY: str = ""
+
+    # Google OAuth
+    GOOGLE_CLIENT_ID: str
+    GOOGLE_CLIENT_SECRET: str
+    GOOGLE_OAUTH_REDIRECT_URI: str
+    FRONTEND_REDIRECT_URL: str
+    
+    @property
+    def is_development(self) -> bool:
+        return self.ENVIRONMENT.lower() == "development"
+    
+    @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.lower() == "production"
+    
+    @property
+    def cors_origins(self) -> List[str]:
+        return [origin.strip() for origin in self.CORS_ALLOWED_ORIGINS.split(",")]
+    
+    @property
+    def use_rs256(self) -> bool:
+        return bool(self.JWT_PRIVATE_KEY_PEM and self.JWT_PUBLIC_KEY_PEM)
     
     class Config:
         env_file = ".env"
+
 
 settings = Settings()

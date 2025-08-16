@@ -1,58 +1,41 @@
-// Check Google OAuth Configuration
-console.log('🔍 Checking Google OAuth Configuration...\n');
+// check_env.js
+// Quick script to verify environment variables are set
 
-// Check environment variables
-console.log('📋 Environment Variables:');
-console.log('GOOGLE_CLIENT_ID:', process.env.GOOGLE_CLIENT_ID ? '✅ Set' : '❌ Missing');
-console.log('GOOGLE_CLIENT_SECRET:', process.env.GOOGLE_CLIENT_SECRET ? '✅ Set' : '❌ Missing');
-console.log('NEXTAUTH_SECRET:', process.env.NEXTAUTH_SECRET ? '✅ Set' : '❌ Missing');
-console.log('NEXTAUTH_URL:', process.env.NEXTAUTH_URL || '❌ Missing');
-console.log('NEXT_PUBLIC_API_URL:', process.env.NEXT_PUBLIC_API_URL || '❌ Missing');
+console.log('🔍 Checking Environment Variables...\n')
 
-// Check Client ID format
-const clientId = process.env.GOOGLE_CLIENT_ID;
-if (clientId) {
-  console.log('\n🔑 Client ID Analysis:');
-  console.log('Format:', clientId.includes('.apps.googleusercontent.com') ? '✅ Correct' : '❌ Incorrect');
-  console.log('Length:', clientId.length, 'characters');
-  
-  // Check if it looks like a valid Google Client ID
-  if (clientId.match(/^\d+-\w+\.apps\.googleusercontent\.com$/)) {
-    console.log('✅ Client ID format looks valid');
+// Check required variables
+const requiredVars = [
+  'NEXT_PUBLIC_API_BASE_URL',
+  'NEXT_PUBLIC_APP_URL',
+  'NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES',
+  'NEXT_PUBLIC_IDLE_WARNING_SECONDS',
+  'NEXT_PUBLIC_REFRESH_PROACTIVE_SECONDS',
+  'NEXT_PUBLIC_ENV'
+]
+
+let allSet = true
+
+requiredVars.forEach(varName => {
+  const value = process.env[varName]
+  if (value) {
+    console.log(`✅ ${varName}: ${value}`)
   } else {
-    console.log('❌ Client ID format may be invalid');
+    console.log(`❌ ${varName}: Missing`)
+    allSet = false
   }
+})
+
+console.log('\n📊 Summary:')
+if (allSet) {
+  console.log('🎉 All required environment variables are set!')
+} else {
+  console.log('⚠️  Some environment variables are missing. Please check your .env.local file.')
 }
 
-console.log('\n🔧 Common Issues & Solutions:');
-console.log('1. If you see "Access Denied":');
-console.log('   - Check Google Cloud Console → Credentials → OAuth 2.0 Client IDs');
-console.log('   - Verify Authorized Redirect URIs include:');
-console.log('     * http://localhost:3000/api/auth/callback/google');
-console.log('     * http://127.0.0.1:3000/api/auth/callback/google');
-console.log('');
-console.log('2. If you see "Invalid redirect_uri":');
-console.log('   - Make sure redirect URIs match exactly (no extra spaces)');
-console.log('   - Use http:// not https:// for localhost');
-console.log('');
-console.log('3. If you see "OAuth consent screen not configured":');
-console.log('   - Go to Google Cloud Console → OAuth consent screen');
-console.log('   - Configure the consent screen');
-console.log('   - Add your email as a test user if in testing mode');
-console.log('');
-console.log('4. If APIs are not enabled:');
-console.log('   - Go to Google Cloud Console → APIs & Services → Library');
-console.log('   - Enable "Google+ API" or "Google Identity"');
-
-console.log('\n🌐 Test URLs:');
-console.log('Frontend: http://localhost:3000');
-console.log('Backend: http://localhost:8000');
-console.log('NextAuth callback: http://localhost:3000/api/auth/callback/google');
-
-console.log('\n📝 Next Steps:');
-console.log('1. Go to https://console.cloud.google.com/');
-console.log('2. Select your project');
-console.log('3. Go to APIs & Services → Credentials');
-console.log('4. Edit your OAuth 2.0 Client ID');
-console.log('5. Check the redirect URIs match exactly');
-console.log('6. Restart your frontend: npm run dev'); 
+console.log('\n📝 Make sure your .env.local contains:')
+console.log('NEXT_PUBLIC_API_BASE_URL=http://localhost:8000')
+console.log('NEXT_PUBLIC_APP_URL=http://localhost:3000')
+console.log('NEXT_PUBLIC_IDLE_TIMEOUT_MINUTES=15')
+console.log('NEXT_PUBLIC_IDLE_WARNING_SECONDS=90')
+console.log('NEXT_PUBLIC_REFRESH_PROACTIVE_SECONDS=60')
+console.log('NEXT_PUBLIC_ENV=development') 

@@ -45,11 +45,12 @@ export default function MoveCarousel({
   const activeItemIndex = useMemo(() => {
     if (mode === 'fen') {
       return Math.max(0, Math.min(moves.length - 1, activeIndex))
+    } else {
+      const k = Math.max(0, Math.min(moves.length - 1, activeIndex))
+      const full = Math.floor(k / 2)
+      const offset = k % 2 === 0 ? 1 : 2
+      return full * 3 + offset
     }
-    const k = Math.max(0, Math.min(moves.length - 1, activeIndex))
-    const full = Math.floor(k / 2)
-    const offset = k % 2 === 0 ? 1 : 2
-    return full * 3 + offset
   }, [activeIndex, moves.length, mode])
 
   itemRefs.current = new Array(items.length)
@@ -57,8 +58,15 @@ export default function MoveCarousel({
   useEffect(() => {
     const container = containerRef.current
     const node = itemRefs.current[activeItemIndex]
+    
     if (!container || !node) return
-    const dx = node.offsetLeft - (container.clientWidth - node.clientWidth) / 2
+    
+    const targetPosition = node.offsetLeft - (container.clientWidth - node.clientWidth) / 2
+    const maxScroll = container.scrollWidth - container.clientWidth
+    
+    // Clamp the scroll position to valid range
+    const dx = Math.max(0, Math.min(maxScroll, targetPosition))
+    
     container.scrollTo({ left: dx, behavior: 'smooth' })
   }, [activeItemIndex, items.length])
 
@@ -87,10 +95,10 @@ export default function MoveCarousel({
 
       <div
         ref={containerRef}
-        className="flex overflow-x-auto gap-2 p-2 bg-gray-100 rounded scroll-smooth"
+        className={`flex overflow-x-auto gap-2 p-2 bg-gray-100 rounded scroll-smooth ${items.length <= 2 ? 'justify-center' : ''}`}
         style={{ paddingLeft: '3.5rem', paddingRight: '3.5rem', scrollSnapType: 'x mandatory' }}
       >
-        <div aria-hidden className="shrink-0" style={{ width: '40%' }} />
+        {items.length > 2 && <div aria-hidden className="shrink-0" style={{ width: '40%' }} />}
         {items.map((it, i) => {
           const isActive = i === activeItemIndex
           const base =
@@ -112,7 +120,7 @@ export default function MoveCarousel({
             </div>
           )
         })}
-        <div aria-hidden className="shrink-0" style={{ width: '40%' }} />
+        {items.length > 2 && <div aria-hidden className="shrink-0" style={{ width: '40%' }} />}
       </div>
     </div>
   )

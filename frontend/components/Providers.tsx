@@ -2,16 +2,16 @@
 'use client'
 
 import { ReactNode } from 'react'
-import { SessionProvider } from 'next-auth/react'
 import { Provider as ReduxProvider } from 'react-redux'
 import { store } from '@/lib/store'
+import { AuthProvider } from './AuthProvider'
 
 export default function Providers({ children }: { children: ReactNode }) {
   return (
-    <SessionProvider>
-      <ReduxProvider store={store}>
+    <ReduxProvider store={store}>
+      <AuthProvider>
         {children}
-      </ReduxProvider>
-    </SessionProvider>
+      </AuthProvider>
+    </ReduxProvider>
   )
 }
