@@ -86,9 +86,6 @@ export default function GameClient({ game }: { game: PublicGame }) {
         hint: !!bestMoveUci  // Hint available if we have engine analysis
       }}
       bestMoveUci={bestMoveUci}
-      onShow={() => console.log('Show sequence')}
-      onBest={() => console.log('Best move')}
-      onHint={() => console.log('Hint/Retry')}
     />
   )
 }

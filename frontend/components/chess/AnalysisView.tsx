@@ -1,10 +1,10 @@
 'use client'
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, useCallback } from 'react'
 import { Chess } from 'chess.js'
 import ChessBoard from './ChessBoard'
 import MoveCarousel from './MoveCarousel'
-import ActionButtons from './ActionButtons'
+import ActionButtons, { ActionType } from './ActionButtons'
 
 type SquareStyles = Record<string, React.CSSProperties>
 
@@ -17,9 +17,6 @@ interface AnalysisViewProps {
     best: boolean
     hint: boolean
   }
-  onShow: () => void
-  onBest: () => void
-  onHint: () => void
   // Optional best move for current position (UCI like "d2d4")
   bestMoveUci?: string | null
   // Optional mode override - if not provided, will be determined automatically
@@ -51,9 +48,6 @@ export default function AnalysisView({
   availableActions,
   bestMoveUci,
   mode: modeOverride,
-  onShow,
-  onBest,
-  onHint,
 }: AnalysisViewProps) {
   const [baseFen, setBaseFen] = useState(fen)
   const [moves, setMoves] = useState<string[]>(initialMoves || [])
@@ -80,12 +74,12 @@ export default function AnalysisView({
   }, [baseFen, moves, activeIndex])
 
   // BEST — apply engine move to currentFen, append SAN, advance cursor
-  const handleBest = () => {
+  const handleBest = useCallback(() => {
     if (!bestMoveUci) return
     const ch = new Chess()
     ch.load(currentFen)
     const { from, to, promo } = uciToFromTo(bestMoveUci)
-    const res = ch.move({ from, to, promotion: (promo as any) || 'q' })
+    const res = ch.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
     if (!res) return
 
     undoStack.current.push({ moves: [...moves], active: activeIndex })
@@ -93,10 +87,10 @@ export default function AnalysisView({
     setActiveIndex((prev) => prev + 1)
     setSquareStyles({})
     setHintIsRetry(true)
-  }
+  }, [bestMoveUci, currentFen, moves, activeIndex])
 
   // HINT — highlight only the from-square; Retry — revert to previous state
-  const handleHint = () => {
+  const handleHint = useCallback(() => {
     if (hintIsRetry) {
       const last = undoStack.current.pop()
       if (last) {
@@ -110,12 +104,28 @@ export default function AnalysisView({
     if (!bestMoveUci) return
     const { from } = uciToFromTo(bestMoveUci)
     setSquareStyles({ [from]: { backgroundColor: 'rgba(255, 215, 0, 0.6)' } })
-  }
+  }, [hintIsRetry, bestMoveUci])
 
   const handleShow = () => {
     setSquareStyles({})
     // (Future) show best line / PV sequence here.
   }
+
+  const handleAction = useCallback((action: ActionType) => {
+    switch (action) {
+      case 'show':
+        handleShow()
+        break
+      case 'best':
+        handleBest()
+        break
+      case 'hint':
+        handleHint()
+        break
+      default:
+        console.warn('Unknown action:', action)
+    }
+  }, [handleBest, handleHint])
 
   // Arrow navigation — updates activeIndex, which in turn recomputes currentFen
   const onPrev = () => setActiveIndex((i) => Math.max(0, i - 1))
@@ -132,9 +142,7 @@ export default function AnalysisView({
         onNext={onNext}
       />
       <ActionButtons
-        onShow={handleShow}
-        onBest={handleBest}
-        onHint={handleHint}
+        onAction={handleAction}
         available={{
           show: availableActions.show,
           best: availableActions.best && !hintIsRetry,
