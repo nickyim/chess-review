@@ -32,13 +32,26 @@ function uciToFromTo(uci: string) {
 
 /** Compute FEN after applying `plies` SAN moves to `baseFen` */
 function fenAfterPlies(baseFen: string, sanMoves: string[], plies: number): string {
-  const ch = new Chess()
-  ch.load(baseFen)
-  for (let i = 0; i < Math.min(plies, sanMoves.length); i++) {
-    const mv = ch.move(sanMoves[i])
-    if (!mv) break
+  try {
+    const ch = new Chess()
+    ch.load(baseFen)
+    for (let i = 0; i < Math.min(plies, sanMoves.length); i++) {
+      const move = sanMoves[i]
+      if (!move || typeof move !== 'string') {
+        console.warn(`Invalid move at index ${i}:`, move)
+        break
+      }
+      const mv = ch.move(move)
+      if (!mv) {
+        console.warn(`Failed to apply move "${move}" at position ${i}`)
+        break
+      }
+    }
+    return ch.fen()
+  } catch (error) {
+    console.error('Error in fenAfterPlies:', error, { baseFen, sanMoves, plies })
+    return baseFen // Return original FEN if there's an error
   }
-  return ch.fen()
 }
 
 export default function AnalysisView({
@@ -49,24 +62,35 @@ export default function AnalysisView({
   bestMoveUci,
   mode: modeOverride,
 }: AnalysisViewProps) {
+  // Safety check for moves array
+  const safeMoves = useMemo(() => 
+    Array.isArray(initialMoves) ? initialMoves.filter(move => typeof move === 'string') : [], 
+    [initialMoves]
+  )
+  
   const [baseFen, setBaseFen] = useState(fen)
-  const [moves, setMoves] = useState<string[]>(initialMoves || [])
+  const [moves, setMoves] = useState<string[]>(safeMoves)
   const [activeIndex, setActiveIndex] = useState<number>(initialIdx || 0)
   const [hintIsRetry, setHintIsRetry] = useState(false)
   const [squareStyles, setSquareStyles] = useState<SquareStyles>({})
+  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
   const undoStack = useRef<{ moves: string[]; active: number }[]>([])
 
   // Use mode override if provided, otherwise determine based on initial moves
-  const mode: 'pgn' | 'fen' = modeOverride || (initialMoves.length > 0 ? 'pgn' : 'fen')
+  const mode: 'pgn' | 'fen' = modeOverride || (safeMoves.length > 0 ? 'pgn' : 'fen')
+
+  const toggleOrientation = () => {
+    setOrientation(prev => prev === 'white' ? 'black' : 'white')
+  }
 
   useEffect(() => {
     setBaseFen(fen)
-    setMoves(initialMoves || [])
+    setMoves(safeMoves)
     setActiveIndex(initialIdx || 0)
     setHintIsRetry(false)
     setSquareStyles({})
     undoStack.current = []
-  }, [fen, initialMoves, initialIdx])
+  }, [fen, safeMoves, initialIdx])
 
   // Derived FEN for the current cursor
   const currentFen = useMemo(() => {
@@ -76,17 +100,34 @@ export default function AnalysisView({
   // BEST — apply engine move to currentFen, append SAN, advance cursor
   const handleBest = useCallback(() => {
     if (!bestMoveUci) return
-    const ch = new Chess()
-    ch.load(currentFen)
-    const { from, to, promo } = uciToFromTo(bestMoveUci)
-    const res = ch.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
-    if (!res) return
+    
+    try {
+      const ch = new Chess()
+      ch.load(currentFen)
+      const { from, to, promo } = uciToFromTo(bestMoveUci)
+      const res = ch.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
+      if (!res) {
+        console.warn('Failed to apply best move:', bestMoveUci)
+        return
+      }
 
-    undoStack.current.push({ moves: [...moves], active: activeIndex })
-    setMoves((prev) => [...prev, res.san])
-    setActiveIndex((prev) => prev + 1)
-    setSquareStyles({})
-    setHintIsRetry(true)
+      // Save current state for retry functionality
+      undoStack.current.push({ moves: [...moves], active: activeIndex })
+      
+      // Create a temporary moves array with the best move appended
+      const newMoves = [...moves.slice(0, activeIndex), res.san]
+      setMoves(newMoves)
+      setActiveIndex(activeIndex + 1) // Advance to show the best move position
+      
+      // Highlight the from and to squares in green
+      setSquareStyles({
+        [from]: { backgroundColor: 'rgba(34, 197, 94, 0.7)' }, // Nice green
+        [to]: { backgroundColor: 'rgba(34, 197, 94, 0.7)' }
+      })
+      setHintIsRetry(true)
+    } catch (error) {
+      console.error('Error applying best move:', error, { bestMoveUci, currentFen })
+    }
   }, [bestMoveUci, currentFen, moves, activeIndex])
 
   // HINT — highlight only the from-square; Retry — revert to previous state
@@ -128,12 +169,51 @@ export default function AnalysisView({
   }, [handleBest, handleHint])
 
   // Arrow navigation — updates activeIndex, which in turn recomputes currentFen
-  const onPrev = () => setActiveIndex((i) => Math.max(0, i - 1))
-  const onNext = () => setActiveIndex((i) => Math.min(moves.length, i + 1))
+  const onPrev = () => {
+    if (hintIsRetry) {
+      // If we're in retry mode and user navigates, revert to original moves
+      const last = undoStack.current.pop()
+      if (last) {
+        setMoves(last.moves)
+        setActiveIndex(Math.max(0, last.active - 1))
+      }
+      setHintIsRetry(false)
+    } else {
+      setActiveIndex((i) => Math.max(0, i - 1))
+    }
+    setSquareStyles({})
+  }
+  
+  const onNext = () => {
+    if (hintIsRetry) {
+      // If we're in retry mode and user navigates, revert to original moves
+      const last = undoStack.current.pop()
+      if (last) {
+        setMoves(last.moves)
+        setActiveIndex(Math.min(last.moves.length, last.active + 1))
+      }
+      setHintIsRetry(false)
+    } else {
+      setActiveIndex((i) => Math.min(moves.length, i + 1))
+    }
+    setSquareStyles({})
+  }
 
   return (
     <div className="space-y-4">
-      <ChessBoard fen={currentFen} squareStyles={squareStyles} />
+      {/* Header with orientation toggle */}
+      <div className="flex justify-between items-center">
+        <div className="flex-1" /> {/* Spacer */}
+        <button
+          onClick={toggleOrientation}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded-md transition-colors"
+          title={`Switch to ${orientation === 'white' ? 'black' : 'white'} perspective`}
+        >
+          <span className="text-lg">{orientation === 'white' ? '♔' : '♚'}</span>
+          <span>{orientation === 'white' ? 'White' : 'Black'}</span>
+        </button>
+      </div>
+      <ChessBoard fen={currentFen} squareStyles={squareStyles} orientation={orientation} />
       <MoveCarousel
         moves={moves}
         activeIndex={activeIndex}

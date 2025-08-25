@@ -14,12 +14,16 @@ interface ChessBoardProps {
   fen?: string
   onMove?: (fen: string) => void
   squareStyles?: Record<string, React.CSSProperties> // <— styles per-square (for Hint)
+  orientation?: 'white' | 'black' // External orientation control
 }
 
-export default function ChessBoard({ fen, onMove, squareStyles }: ChessBoardProps) {
+export default function ChessBoard({ fen, onMove, squareStyles, orientation: externalOrientation }: ChessBoardProps) {
   const [game, setGame] = useState(new Chess())
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const [internalOrientation, setInternalOrientation] = useState<'white' | 'black'>('white')
   const orientationLocked = useRef(false)
+
+  // Use external orientation if provided, otherwise use internal
+  const orientation = externalOrientation || internalOrientation
 
   const orientationFromFen = (fenString: string) => {
     try {
@@ -36,15 +40,16 @@ export default function ChessBoard({ fen, onMove, squareStyles }: ChessBoardProp
       try {
         g.load(fen)
         setGame(g)
-        if (!orientationLocked.current) {
-          setOrientation(orientationFromFen(fen))
+        if (!orientationLocked.current && !externalOrientation) {
+          const newOrientation = orientationFromFen(fen)
+          setInternalOrientation(newOrientation)
           orientationLocked.current = true
         }
       } catch (e) {
         console.error('Invalid FEN:', e)
       }
     }
-  }, [fen])
+  }, [fen, externalOrientation])
 
   // Keep a permissive handler signature to avoid TS mismatch with lib types
   const onDrop = ({ sourceSquare, targetSquare }: any) => {

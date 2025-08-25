@@ -36,7 +36,15 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
     setSuccess(null)
 
     try {
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/analyze`, {
+      // Determine which endpoint to use based on input type
+      let endpoint = '/api/games/analyze'
+      
+      // Use comprehensive analysis for PGN games
+      if (pgn && !fen && !url) {
+        endpoint = '/api/games/analyze/comprehensive'
+      }
+      
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}${endpoint}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

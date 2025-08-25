@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react'
 import { useSelector } from 'react-redux'
 import { useRouter } from 'next/navigation'
 import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
+import { gamesApi } from '@/lib/api'
 
 interface Game {
   id: number
@@ -48,6 +49,11 @@ export default function GameHistory() {
   const [games, setGames] = useState<Game[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [deleteModal, setDeleteModal] = useState<{ show: boolean; game: Game | null }>({ 
+    show: false, 
+    game: null 
+  })
+  const [deleting, setDeleting] = useState(false)
   const user = useSelector(selectUser)
   const accessToken = useSelector(selectAccessToken)
   const router = useRouter()
@@ -85,6 +91,26 @@ export default function GameHistory() {
 
     fetchGames()
   }, [user, accessToken])
+
+  const handleDeleteGame = async (gameId: number) => {
+    try {
+      setDeleting(true)
+      await gamesApi.deleteGame(gameId.toString())
+      
+      // Remove the game from the local state
+      setGames(prev => prev.filter(game => game.id !== gameId))
+      setDeleteModal({ show: false, game: null })
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Failed to delete game')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
+  const confirmDelete = (game: Game, e: React.MouseEvent) => {
+    e.stopPropagation() // Prevent navigation to game
+    setDeleteModal({ show: true, game })
+  }
 
   if (!user) {
     return (
@@ -149,11 +175,20 @@ export default function GameHistory() {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="text-blue-600 hover:text-blue-800 text-sm"
-                    onClick={(e) => e.stopPropagation()} // Prevent triggering the game navigation
+                    onClick={(e) => e.stopPropagation()}
                   >
                     View Original
                   </a>
                 )}
+                <button
+                  onClick={(e) => confirmDelete(game, e)}
+                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition-colors"
+                  title="Delete game"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
                 <span className="text-xs text-gray-400">
                   Click to analyze
                 </span>
@@ -162,6 +197,35 @@ export default function GameHistory() {
           </div>
         ))}
       </div>
+
+      {/* Delete Confirmation Modal */}
+      {deleteModal.show && deleteModal.game && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white p-6 rounded-lg max-w-md w-full mx-4">
+            <h3 className="text-lg font-semibold mb-4">Delete Game?</h3>
+            <p className="text-gray-600 mb-6">
+              Are you sure you want to delete &ldquo;{getGameLabel(deleteModal.game)}&rdquo;? 
+              This action cannot be undone.
+            </p>
+            <div className="flex justify-end space-x-3">
+              <button
+                onClick={() => setDeleteModal({ show: false, game: null })}
+                className="px-4 py-2 text-gray-600 border rounded hover:bg-gray-50"
+                disabled={deleting}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => handleDeleteGame(deleteModal.game!.id)}
+                className="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 disabled:opacity-50"
+                disabled={deleting}
+              >
+                {deleting ? 'Deleting...' : 'Delete'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

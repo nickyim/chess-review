@@ -179,3 +179,80 @@ async def analyze_and_save(
         "url": game.url,
         "analysis": analysis_result
     }
+
+
+@router.post("/analyze/comprehensive")
+async def analyze_pgn_comprehensive(
+    body: GameCreate,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    """
+    Create a comprehensive analysis of a PGN game.
+    Analyzes every position in the game for interactive move-by-move exploration.
+    """
+    if not body.pgn:
+        raise HTTPException(status_code=400, detail="PGN is required for comprehensive analysis")
+
+    # Save the game first
+    game_id = save_game(
+        db=db,
+        user_id=current_user.id,
+        pgn=body.pgn,
+        fen=body.fen,
+        url=body.url
+    )
+    game = get_game_by_id(db, game_id)
+
+    # Run comprehensive analysis
+    try:
+        analysis_result = run_analysis(
+            pgn=game.pgn,
+            comprehensive=True
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except RuntimeError as re:
+        raise HTTPException(status_code=500, detail=str(re))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
+
+    # Save comprehensive analysis
+    save_analysis(db, game_id=game_id, data=analysis_result)
+
+    return {
+        "game_id": game.id,
+        "pgn": game.pgn,
+        "fen": game.fen,
+        "url": game.url,
+        "analysis": analysis_result
+    }
+
+
+@router.delete("/{game_id}")
+async def delete_game(
+    game_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(get_current_user)
+):
+    """
+    Delete a game and its associated analysis.
+    Only the owner can delete their game.
+    """
+    # Get the game and verify ownership
+    game = get_game_by_id(db, game_id)
+    if not game:
+        raise HTTPException(status_code=404, detail="Game not found")
+    
+    if game.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="You can only delete your own games")
+    
+    # Delete associated analysis first (due to foreign key constraint)
+    from db.models import Analysis
+    db.query(Analysis).filter(Analysis.game_id == game_id).delete()
+    
+    # Delete the game
+    db.delete(game)
+    db.commit()
+    
+    return {"message": "Game deleted successfully", "game_id": game_id}
