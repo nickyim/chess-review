@@ -1,17 +1,53 @@
 # ♟️ Chess Review
 
-Chess Review is a full-stack web app for uploading, analyzing, and storing chess games. Users can submit games via PGN, FEN, or Chess.com links and receive analysis using the Stockfish engine.
+A sophisticated chess analysis platform that provides comprehensive game evaluation with Chess.com-style move classification, real-time progress tracking, and interactive analysis tools. Built with modern web technologies and powered by Stockfish engine.
+
+## ✨ Key Features
+
+### 🎯 Chess.com V2 Analysis System
+- **Move Classification**: Brilliant, great, excellent, good, inaccuracy, mistake, blunder
+- **Expected Points Model**: Rating-adjusted evaluation thresholds 
+- **Opponent Error Detection**: Identifies missed opportunities and defensive errors
+- **Material Sacrifice Analysis**: Recognizes brilliant sacrificial plays
+- **Opening Book Integration**: Comprehensive opening classification
+
+### 📊 Real-time Progress Tracking
+- **Live Analysis Updates**: Server-sent events for real-time progress
+- **Interactive Progress Bar**: Visual feedback during game analysis
+- **Background Processing**: Non-blocking analysis with proper resource management
+- **Auto-refresh**: Seamless UI updates upon completion
+
+### 🎨 Interactive Analysis Interface
+- **Move-by-move Navigation**: Explore games with visual board representation
+- **Classification Highlighting**: Color-coded squares showing move quality
+- **Best Move Hints**: See engine recommendations with evaluation
+- **Board Orientation**: Player perspective controls
+- **Analysis Statistics**: Comprehensive accuracy metrics
+
+### 🔐 Advanced Authentication
+- **Google OAuth Integration**: Seamless social login
+- **JWT with Refresh Tokens**: Secure session management
+- **Multi-device Sessions**: Device tracking and management
+- **Auto-refresh**: Proactive token renewal
+- **Multi-tab Synchronization**: Consistent auth state across tabs
+
+### 🎮 Game Input Flexibility
+- **PGN Upload**: Standard chess notation support
+- **FEN Positions**: Analyze specific board positions
+- **Chess.com Integration**: Direct game link analysis
+- **Bulk Processing**: Multiple game analysis support
 
 ---
 
 ## 🛠 Tech Stack
 
-- **Frontend**: Next.js 15 + Redux Toolkit
-- **Backend**: FastAPI (Python)  
-- **Auth**: Custom JWT with refresh tokens
-- **Database**: PostgreSQL with SQLAlchemy
-- **Chess Engine**: [Stockfish](https://stockfishchess.org/)  
-- **ORM**: SQLAlchemy + Alembic
+- **Frontend**: Next.js 15 + Redux Toolkit + TypeScript
+- **Backend**: FastAPI (Python) + SQLAlchemy
+- **Authentication**: JWT + Google OAuth 2.0
+- **Database**: PostgreSQL with Alembic migrations
+- **Chess Engine**: [Stockfish](https://stockfishchess.org/) 15+ 
+- **Real-time**: Server-Sent Events (SSE)
+- **UI/UX**: Tailwind CSS + Responsive Design
 
 ---
 
@@ -126,66 +162,162 @@ Runs at `http://localhost:3000`
 
 ---
 
-## 🔐 Authentication System
+## 🔐 Advanced Authentication System
 
-The app uses a custom JWT-based authentication system with:
+The application features a comprehensive authentication system with multiple login options:
 
-- **Access Tokens**: Short-lived (12 minutes) for API requests
-- **Refresh Tokens**: Long-lived (21 days) stored in HTTP-only cookies
-- **Automatic Refresh**: Proactive token refresh before expiry
-- **Idle Timeout**: 15-minute idle timeout with warning modal
-- **Multi-tab Sync**: Authentication state synchronized across browser tabs
-- **Device Management**: Users can view and revoke active sessions
+### Authentication Methods
+- **Google OAuth 2.0**: One-click social login integration
+- **Email/Password**: Traditional account registration and login
+- **JWT Security**: Access tokens (12 minutes) + refresh tokens (21 days)
+
+### Security Features
+- **HTTP-only Cookies**: Secure refresh token storage
+- **Automatic Token Refresh**: Proactive renewal before expiry
+- **Device Session Management**: Track and revoke active sessions
+- **Idle Timeout Protection**: 15-minute inactivity timeout with warnings
+- **Multi-tab Synchronization**: Consistent auth state across browser tabs
+- **CORS Protection**: Configurable origin validation
 
 ---
 
-## 📁 Project Structure
+## 🎯 Analysis Engine Deep Dive
+
+### Chess.com V2 Classification System
+
+The analysis engine implements a sophisticated move evaluation system inspired by Chess.com's classification:
+
+#### Move Categories
+- **🔥 Brilliant**: Exceptional moves with material sacrifice or complex tactics
+- **⭐ Great**: Strong moves that significantly improve position
+- **✅ Excellent**: Very good moves with clear advantages
+- **👍 Good**: Solid moves that maintain or slightly improve position
+- **❓ Inaccuracy**: Minor positional or tactical oversights (±0.5 to ±1.0)
+- **❌ Mistake**: Clear errors affecting game evaluation (±1.0 to ±2.0)
+- **💥 Blunder**: Major mistakes causing significant disadvantage (±2.0+)
+
+#### Advanced Features
+- **Rating-Adjusted Thresholds**: Evaluation criteria adapt to player strength
+- **Material Sacrifice Detection**: Recognizes brilliant tactical sacrifices
+- **Opponent Error Recognition**: Identifies missed opportunities and defensive lapses
+- **Opening Book Integration**: Professional opening classification and theory
+- **Expected Points Model**: Statistical evaluation based on position value
+
+### Real-time Analysis Pipeline
+1. **Game Parsing**: PGN/FEN/URL input validation and conversion
+2. **Stockfish Integration**: Engine communication with optimized settings
+3. **Progress Tracking**: Server-sent events for live progress updates
+4. **Move Classification**: Each move evaluated against Chess.com V2 criteria
+5. **Statistical Analysis**: Accuracy percentages and performance metrics
+6. **Interactive Results**: Visual board with move-by-move exploration
+
+---
+
+## 📁 Architecture Overview
 
 ```
 chess-review/
-├── backend/                 # FastAPI backend
-│   ├── api/routes/         # API endpoints
-│   ├── core/              # Configuration and auth
-│   ├── db/                # Database models and CRUD
-│   ├── engine/            # Stockfish integration
-│   └── main.py            # FastAPI app entry point
-├── frontend/              # Next.js frontend
-│   ├── app/               # App Router pages
-│   ├── components/        # React components
-│   ├── lib/               # Utilities and Redux store
-│   └── types/             # TypeScript definitions
-└── docker-compose.yml     # Docker setup
+├── backend/                     # FastAPI backend server
+│   ├── api/routes/             # RESTful API endpoints
+│   │   ├── auth.py            # Authentication (JWT + Google OAuth)
+│   │   ├── games.py           # Game management and analysis
+│   │   ├── progress.py        # Real-time progress tracking
+│   │   └── users.py           # User profile management
+│   ├── core/                   # Core business logic
+│   │   ├── auth.py            # JWT token management
+│   │   ├── config.py          # Application configuration
+│   │   └── progress.py        # Progress tracking system
+│   ├── analysis/               # Chess analysis engine
+│   │   ├── classifier.py      # Chess.com V2 move classification
+│   │   └── run.py             # Analysis pipeline orchestration
+│   ├── db/                     # Database layer
+│   │   ├── models.py          # SQLAlchemy ORM models
+│   │   ├── crud.py            # Database operations
+│   │   └── database.py        # Database connection setup
+│   ├── engine/                 # Stockfish integration
+│   │   ├── stockfish_runner.py # Engine communication
+│   │   └── bin/               # Stockfish binaries
+│   └── main.py                # FastAPI application entry point
+├── frontend/                   # Next.js 15 application
+│   ├── app/                    # App Router pages and layouts
+│   │   ├── auth/              # Authentication pages
+│   │   ├── games/             # Game analysis interface
+│   │   └── layout.tsx         # Root layout with providers
+│   ├── components/             # React components
+│   │   ├── chess/             # Chess-specific UI components
+│   │   │   └── ComprehensiveAnalysis.tsx # Interactive analysis board
+│   │   ├── AuthProvider.tsx   # Authentication context
+│   │   ├── GameInput.tsx      # Game submission with progress
+│   │   ├── GameHistory.tsx    # Analysis history display
+│   │   └── Navbar.tsx         # Navigation with auth status
+│   ├── lib/                    # Utilities and state management
+│   │   ├── api.ts             # API client with auth interceptors
+│   │   ├── store.ts           # Redux Toolkit configuration
+│   │   └── slices/            # Redux state slices
+│   └── types/                  # TypeScript type definitions
+└── docker-compose.yml          # Container orchestration
 ```
+
+### Key Component Interactions
+
+1. **Authentication Flow**: Google OAuth → JWT tokens → HTTP-only cookies → API authorization
+2. **Analysis Pipeline**: Game input → Stockfish evaluation → Move classification → Progress tracking → Interactive results
+3. **Real-time Updates**: Server-sent events → Frontend progress bar → Auto-refresh on completion
+4. **State Management**: Redux Toolkit → API state → Component updates → Persistent sessions
 
 ---
 
-## 🧪 Testing
+## 🧪 Testing & Development
 
-### Backend Tests
+### Backend Testing
 ```bash
 cd backend
-python -m pytest
+python -m pytest tests/ -v
+python test_stockfish.py  # Verify Stockfish integration
 ```
 
-### Frontend Tests
+### Frontend Testing
 ```bash
 cd frontend
 npm test
+npm run lint
+npm run type-check
 ```
+
+### Development Tools
+- **Hot Reload**: Both frontend and backend support live reloading
+- **API Documentation**: Automatic OpenAPI/Swagger docs at `/docs`
+- **Database Migrations**: Alembic for schema version control
+- **Code Quality**: ESLint, Prettier, mypy for consistent code style
 
 ---
 
-## 🚀 Deployment
+## 🚀 Production Deployment
 
-### Environment Variables
+### Environment Configuration
 
 **Backend (.env):**
 ```env
-DATABASE_URL=postgresql://user:password@host/database
-JWT_SIGNING_KEY=your-secret-key
+# Database
+DATABASE_URL=postgresql://user:password@host:5432/chess_review
+
+# JWT Authentication
+JWT_SIGNING_KEY=your-super-secret-jwt-key-256-bits
+JWT_ACCESS_TOKEN_EXPIRE_MINUTES=12
+JWT_REFRESH_TOKEN_EXPIRE_DAYS=21
+
+# Google OAuth (optional)
+GOOGLE_CLIENT_ID=your-google-client-id
+GOOGLE_CLIENT_SECRET=your-google-client-secret
+GOOGLE_OAUTH_REDIRECT_URI=https://api.yourdomain.com/api/auth/google/callback
+
+# Security
 COOKIE_SECURE=true
-CORS_ALLOWED_ORIGINS=https://yourdomain.com
+CORS_ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 ENVIRONMENT=production
+
+# Stockfish
+STOCKFISH_PATH=/app/engine/bin/stockfish
 ```
 
 **Frontend (.env.local):**
@@ -193,12 +325,90 @@ ENVIRONMENT=production
 NEXT_PUBLIC_API_BASE_URL=https://api.yourdomain.com
 NEXT_PUBLIC_APP_URL=https://yourdomain.com
 NEXT_PUBLIC_ENV=production
+NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-google-client-id
 ```
 
-### Docker Deployment
+### Docker Production Setup
+
+1. **Build and Deploy**
 ```bash
-docker-compose up -d
+# Production build
+docker-compose -f docker-compose.prod.yml up -d
+
+# View logs
+docker-compose logs -f
 ```
+
+2. **Database Migration**
+```bash
+# Run migrations in production
+docker-compose exec backend alembic upgrade head
+```
+
+3. **SSL/HTTPS Setup**
+Configure reverse proxy (nginx/traefik) with SSL certificates for secure authentication cookies.
+
+### Performance Optimization
+
+- **Database Indexing**: Optimized queries for game lookups and user sessions
+- **Caching**: Redis integration for session storage and analysis results
+- **CDN Integration**: Static assets served via CDN for global performance
+- **Background Processing**: Async analysis prevents UI blocking
+- **Connection Pooling**: Efficient database connection management
+
+---
+
+## 📈 Advanced Features
+
+### Progress Tracking System
+- **Server-Sent Events**: Real-time progress updates without polling
+- **Background Processing**: Non-blocking analysis with proper resource cleanup
+- **Progress Persistence**: Resume analysis across page refreshes
+- **Error Handling**: Graceful failure recovery with user feedback
+
+### Analysis Customization
+- **Engine Settings**: Configurable Stockfish depth and time limits
+- **Classification Tuning**: Adjustable thresholds for move quality
+- **Opening Book**: Comprehensive opening theory integration
+- **Export Options**: PGN export with annotations and analysis
+
+### User Experience
+- **Responsive Design**: Mobile-first approach with touch-friendly controls
+- **Dark/Light Theme**: System preference detection and manual toggle
+- **Keyboard Shortcuts**: Power user navigation and controls
+- **Accessibility**: WCAG 2.1 compliance with screen reader support
+
+---
+
+## 🤝 Contributing
+
+1. **Fork the repository**
+2. **Create feature branch**: `git checkout -b feature/amazing-feature`
+3. **Follow code style**: Run linters and tests before committing
+4. **Commit changes**: `git commit -m 'Add amazing feature'`
+5. **Push to branch**: `git push origin feature/amazing-feature`
+6. **Open Pull Request**: Describe changes and include tests
+
+### Development Guidelines
+- **Code Quality**: Maintain test coverage above 80%
+- **Documentation**: Update README and inline docs for new features
+- **Performance**: Profile analysis performance for large games
+- **Security**: Follow OWASP guidelines for authentication and data handling
+
+---
+
+## 📋 License
+
+This project is licensed under the GNU GENERAL PUBLIC LICENSE - see the [LICENSE](LICENSE) file for details.
+
+---
+
+## 🙏 Acknowledgments
+
+- **Stockfish Team**: For the powerful open-source chess engine
+- **Chess.com**: Inspiration for the move classification system
+- **Lichess**: Reference for PGN parsing and game analysis
+- **Python Chess Library**: Excellent chess programming foundation
 
 ---
 
