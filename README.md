@@ -5,7 +5,7 @@ A sophisticated chess analysis platform that provides comprehensive game evaluat
 ## ✨ Key Features
 
 ### 🎯 Chess.com V2 Analysis System
-- **Move Classification**: Brilliant, great, excellent, good, inaccuracy, mistake, blunder
+- **Move Classification**: Brilliant, great, excellent, good, inaccuracy, mistake, blunder, miss
 - **Expected Points Model**: Rating-adjusted evaluation thresholds 
 - **Opponent Error Detection**: Identifies missed opportunities and defensive errors
 - **Material Sacrifice Analysis**: Recognizes brilliant sacrificial plays
@@ -195,6 +195,7 @@ The analysis engine implements a sophisticated move evaluation system inspired b
 - **❓ Inaccuracy**: Minor positional or tactical oversights (±0.5 to ±1.0)
 - **❌ Mistake**: Clear errors affecting game evaluation (±1.0 to ±2.0)
 - **💥 Blunder**: Major mistakes causing significant disadvantage (±2.0+)
+- **👻 Miss**: Missed tactical opportunities or defensive resources
 
 #### Advanced Features
 - **Rating-Adjusted Thresholds**: Evaluation criteria adapt to player strength
