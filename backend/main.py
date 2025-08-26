@@ -129,3 +129,18 @@ async def internal_error_handler(request: Request, exc):
         status_code=500,
         content={"detail": "Internal server error"}
     )
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    """Clean up resources on app shutdown"""
+    logger.info("Shutting down Chess Review API...")
+    
+    # Clean up progress tracker sessions
+    try:
+        from core.progress import progress_tracker
+        progress_tracker.cleanup_all_sessions()
+        logger.info("Progress tracker cleaned up successfully")
+    except Exception as e:
+        logger.error(f"Error cleaning up progress tracker: {e}")
+        
+    logger.info("Shutdown complete")

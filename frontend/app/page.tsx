@@ -1,6 +1,7 @@
 'use client'
 
 import { useSelector } from 'react-redux'
+import { useRef, useState } from 'react'
 import { selectUser, selectIsAuthenticated } from '@/lib/slices/authSlice'
 import GameHistory from "@/components/GameHistory"
 import GameInput from "@/components/GameInput"
@@ -8,6 +9,26 @@ import GameInput from "@/components/GameInput"
 export default function HomePage() {
   const user = useSelector(selectUser)
   const isAuthenticated = useSelector(selectIsAuthenticated)
+  const gameHistoryRef = useRef<{ refreshGames: () => void } | null>(null)
+  const [isAnalyzing, setIsAnalyzing] = useState(false)
+
+  const handleGameSubmitted = () => {
+    // Refresh game history when a new game is submitted
+    if (gameHistoryRef.current?.refreshGames) {
+      gameHistoryRef.current.refreshGames()
+    }
+  }
+
+  const handleProgressUpdate = () => {
+    // Refresh game history on progress updates (when analysis completes)
+    if (gameHistoryRef.current?.refreshGames) {
+      gameHistoryRef.current.refreshGames()
+    }
+  }
+
+  const handleSubmittingStateChange = (isSubmitting: boolean) => {
+    setIsAnalyzing(isSubmitting)
+  }
 
   // Simple loading state while auth resolves
   if (!isAuthenticated || !user) {
@@ -23,12 +44,14 @@ export default function HomePage() {
 
   return (
     <div>
-      <h1>Welcome, {user.name}</h1>
       <main className="p-6 max-w-4xl mx-auto">
-        <h1 className="text-3xl font-bold mb-6">Chess Game Review</h1>
-        <GameInput />
+        <GameInput 
+          onGameSubmitted={handleGameSubmitted}
+          onProgressUpdate={handleProgressUpdate}
+          onSubmittingStateChange={handleSubmittingStateChange}
+        />
         <hr className="my-8" />
-        <GameHistory />
+        <GameHistory ref={gameHistoryRef} isAnalyzing={isAnalyzing} />
       </main>
     </div>
   )

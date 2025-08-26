@@ -257,10 +257,16 @@ def classify_move(
     cp_after = extract_cp(eval_after)  
     cp_best = extract_cp(best_eval)
     
-    # Adjust perspective based on whose turn it was
-    if board_before.turn == chess.BLACK:
+    # CRITICAL FIX: Expected Points perspective
+    # All evaluations should be from the perspective of the player who made the move
+    # board_before.turn tells us who made the move we're analyzing
+    
+    player_is_white = (board_before.turn == chess.WHITE)
+    
+    # Convert all evaluations to the moving player's perspective
+    if not player_is_white:  # Player is black
         cp_before = -cp_before
-        cp_after = -cp_after
+        cp_after = -cp_after  
         cp_best = -cp_best
     
     # Calculate expected points using Chess.com model
@@ -269,7 +275,16 @@ def classify_move(
     ep_best = cp_to_ep(cp_best, player_elo)
     
     # Delta EP is the loss compared to best move (Chess.com's definition)
-    delta_ep = ep_best - ep_after
+    # Delta EP should ALWAYS be >= 0 since it represents loss compared to best
+    delta_ep = max(0.0, ep_best - ep_after)
+    
+    # Debug: Check for impossible negative delta EP
+    if ep_best < ep_after:
+        print(f"WARNING: Move appears better than 'best' move! ep_best={ep_best:.3f}, ep_after={ep_after:.3f}")
+        print(f"  best_eval: {best_eval}, eval_after: {eval_after}")
+        print(f"  board_before turn: {board_before.turn}")
+        # In this case, treat as excellent move with 0 delta
+        delta_ep = 0.0
     
     # Get position status for special move detection
     status_before = get_position_status(ep_before, player_elo)
@@ -332,7 +347,7 @@ def classify_move(
                 description="Very strong move"
             )
     
-    elif 0.02 < delta_ep <= 0.05:  # 0.02 - 0.05 range
+    elif 0.02 < delta_ep <= 0.05:  # Chess.com: Good (0.02 - 0.05)
         return MoveClassification(
             label="good",
             delta_ep=delta_ep,
@@ -341,7 +356,7 @@ def classify_move(
             description="Solid move"
         )
     
-    elif 0.05 < delta_ep <= 0.10:  # 0.05 - 0.10 range
+    elif 0.05 < delta_ep <= 0.10:  # Chess.com: Inaccuracy (0.05 - 0.10)
         if is_miss_candidate:
             return MoveClassification(
                 label="miss",
@@ -359,7 +374,7 @@ def classify_move(
                 description="Slightly inaccurate move"
             )
     
-    elif 0.10 < delta_ep <= 0.20:  # 0.10 - 0.20 range
+    elif 0.10 < delta_ep <= 0.20:  # Chess.com: Mistake (0.10 - 0.20)
         return MoveClassification(
             label="mistake",
             delta_ep=delta_ep,
@@ -368,7 +383,7 @@ def classify_move(
             description="Poor move that worsens the position"
         )
     
-    else:  # delta_ep > 0.20 (0.20 - 1.00 range)
+    else:  # delta_ep > 0.20: Chess.com Blunder (0.20 - 1.00)
         return MoveClassification(
             label="blunder",
             delta_ep=delta_ep,

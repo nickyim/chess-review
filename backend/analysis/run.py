@@ -1,8 +1,10 @@
 import chess
 import chess.pgn
 import io
+from tqdm import tqdm
 from engine.stockfish_runner import run_stockfish_analysis
 from analysis.classifier import classify_move, MoveClassification
+from core.progress import progress_tracker, TQDMProgressCapture
 from typing import List, Dict, Any, Optional
 
 
@@ -270,7 +272,7 @@ def analyze_board(board: chess.Board) -> dict:
     }
 
 
-def analyze_pgn_comprehensive(pgn: str, player_elo: int = None) -> dict:
+def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session_id: str = None) -> dict:
     """
     Runs comprehensive analysis on a PGN game.
     Analyzes every position and returns detailed move-by-move analysis with classifications.
@@ -278,6 +280,7 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None) -> dict:
     Args:
         pgn: PGN string of the game
         player_elo: Player rating for move classification. If None, will try to extract from PGN headers.
+        progress_session_id: Optional session ID for progress tracking
     """
     try:
         positions = extract_pgn_positions(pgn)
@@ -286,107 +289,138 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None) -> dict:
         # Track evaluation history for sophisticated error detection
         evaluation_history = []
         
-        for i, position in enumerate(positions):
-            try:
-                # Create board from FEN
-                board = chess.Board(position["fen"])
-                
-                # Run Stockfish analysis
-                engine_result = run_stockfish_analysis(position["fen"])
-                
-                # Initialize classification - starting position gets special treatment
-                classification = None
-                
-                # For starting position, don't classify as a "move"
-                if i == 0:
-                    classification = MoveClassification(
-                        label="start",
-                        delta_ep=0.0,
-                        color="rgba(200, 200, 200, 0.2)",
-                        icon="🏁",
-                        description="Starting position"
-                    )
-                    print(f"Position {i}: Starting position")
-                
-                # Classify the move if this isn't the starting position
-                elif i > 0 and position["san_move"]:
-                    # Get previous position data
-                    prev_position = positions[i-1]
-                    prev_board = chess.Board(prev_position["fen"])
+        # Add progress bar for comprehensive analysis
+        print(f"Starting comprehensive analysis of {len(positions)} positions...")
+        
+        # Use our custom progress capture if session ID provided
+        if progress_session_id:
+            progress_bar = TQDMProgressCapture(progress_session_id, positions, desc="Analyzing positions", unit="pos")
+        else:
+            progress_bar = tqdm(positions, desc="Analyzing positions", unit="pos")
+        
+        with progress_bar as pbar:
+            for i, position in enumerate(pbar):
+                try:
+                    # Create board from FEN
+                    board = chess.Board(position["fen"])
                     
-                    # Run analysis on the previous position if we haven't already
-                    if i == 1 or not analyzed_positions[-1].get("analysis"):
-                        prev_analysis = run_stockfish_analysis(prev_position["fen"])
-                    else:
-                        prev_analysis = analyzed_positions[-1]["analysis"]
+                    # Run Stockfish analysis
+                    engine_result = run_stockfish_analysis(position["fen"])
                     
-                    # Get the best move analysis from previous position
-                    best_move_uci = prev_analysis.get("best_move")
-                    best_analysis = None
-                    if best_move_uci:
-                        # Create a board and apply the best move to get best evaluation
-                        best_board = chess.Board(prev_position["fen"])
-                        try:
-                            best_move = chess.Move.from_uci(best_move_uci)
-                            best_board.push(best_move)
-                            best_analysis = run_stockfish_analysis(best_board.fen())
-                        except:
-                            best_analysis = None
+                    # Initialize classification - starting position gets special treatment
+                    classification = None
                     
-                    # Detect opponent errors with sophisticated analysis
-                    opponent_made_error = False
-                    if len(evaluation_history) >= 1:
-                        opponent_made_error = detect_opponent_error(
-                            evaluation_history[-1], 
-                            engine_result.get("evaluation"), 
-                            player_elo,
-                            i  # Move number for context
+                    # For starting position, don't classify as a "move"
+                    if i == 0:
+                        classification = MoveClassification(
+                            label="start",
+                            delta_ep=0.0,
+                            color="rgba(200, 200, 200, 0.2)",
+                            icon="🏁",
+                            description="Starting position"
                         )
-                        if opponent_made_error:
-                            print(f"  → Simple error detected at move {i}")
+                        print(f"Position {i}: Starting position")
+                    
+                    # Classify the move if this isn't the starting position
+                    elif i > 0 and position["san_move"]:
+                        # Get previous position data
+                        prev_position = positions[i-1]
+                        prev_board = chess.Board(prev_position["fen"])
                         
-                        # Enhanced error detection with move pattern analysis
-                        if not opponent_made_error and len(evaluation_history) >= 3:
-                            pattern_error = detect_pattern_based_error(
-                                evaluation_history[-3:], 
-                                engine_result.get("evaluation"),
+                        # Run analysis on the previous position if we haven't already
+                        if i == 1 or not analyzed_positions[-1].get("analysis"):
+                            prev_analysis = run_stockfish_analysis(prev_position["fen"])
+                        else:
+                            prev_analysis = analyzed_positions[-1]["analysis"]
+                        
+                        # Get the best move analysis from previous position
+                        best_move_uci = prev_analysis.get("best_move")
+                        best_analysis = None
+                        if best_move_uci:
+                            # Create a board and apply the best move to get best evaluation
+                            best_board = chess.Board(prev_position["fen"])
+                            try:
+                                best_move = chess.Move.from_uci(best_move_uci)
+                                best_board.push(best_move)
+                                best_analysis = run_stockfish_analysis(best_board.fen())
+                            except:
+                                best_analysis = None
+                        
+                        # Detect opponent errors with sophisticated analysis
+                        opponent_made_error = False
+                        if len(evaluation_history) >= 1:
+                            opponent_made_error = detect_opponent_error(
+                                evaluation_history[-1], 
+                                engine_result.get("evaluation"), 
                                 player_elo,
-                                i
+                                i  # Move number for context
                             )
-                            if pattern_error:
-                                opponent_made_error = True
-                                print(f"  → Pattern-based error detected at move {i}")
-                    
-                    # Reconstruct the move
-                    try:
-                        move = chess.Move.from_uci(position["uci_move"])
-                    except:
-                        move = None
-                    
-                    # ALWAYS classify the move (even if analysis is missing)
-                    if move:
-                        # For early game moves (first 8 plies), use more lenient book move detection
-                        # but still catch obvious blunders like early queen moves, king moves, etc.
-                        if i <= 8:
-                            # Try to get evaluation data for book vs blunder detection
-                            if prev_analysis and engine_result.get("evaluation") and best_analysis:
-                                # Use the normal classification but with more lenient thresholds for book detection
-                                classification = classify_move(
-                                    eval_before=prev_analysis.get("evaluation"),
-                                    eval_after=engine_result.get("evaluation"),
-                                    best_eval=best_analysis.get("evaluation"),
-                                    board_before=prev_board,
-                                    board_after=board,
-                                    move=move,
-                                    player_elo=player_elo,
-                                    opponent_made_error=opponent_made_error,
-                                    move_number=i
+                            if opponent_made_error:
+                                print(f"  → Simple error detected at move {i}")
+                            
+                            # Enhanced error detection with move pattern analysis
+                            if not opponent_made_error and len(evaluation_history) >= 3:
+                                pattern_error = detect_pattern_based_error(
+                                    evaluation_history[-3:], 
+                                    engine_result.get("evaluation"),
+                                    player_elo,
+                                    i
                                 )
-                                
-                                # Override with book classification if the move isn't a significant mistake
-                                # Allow small inaccuracies to still be book moves in opening
-                                if classification.label in ["best", "excellent", "good", "inaccuracy"]:
-                                    original_label = classification.label
+                                if pattern_error:
+                                    opponent_made_error = True
+                                    print(f"  → Pattern-based error detected at move {i}")
+                        
+                        # Reconstruct the move
+                        try:
+                            move = chess.Move.from_uci(position["uci_move"])
+                        except:
+                            move = None
+                        
+                        # ALWAYS classify the move (even if analysis is missing)
+                        if move:
+                            # For early game moves (first 12-16 plies), use much more lenient book classification
+                            # Chess.com approach: opening moves that don't lose significant material are "book"
+                            if i <= 8:  # Extended to first 8 plies to cover more opening theory
+                                # If we have evaluation data, check if move is reasonable
+                                if prev_analysis and engine_result.get("evaluation"):
+                                    prev_cp = prev_analysis.get("evaluation", {}).get("value", 0) if prev_analysis.get("evaluation", {}).get("type") == "cp" else 0
+                                    curr_cp = engine_result.get("evaluation", {}).get("value", 0) if engine_result.get("evaluation", {}).get("type") == "cp" else 0
+                                    
+                                    # Adjust for side to move
+                                    if prev_board.turn == chess.BLACK:
+                                        prev_cp = -prev_cp
+                                        curr_cp = -curr_cp
+                                    
+                                    eval_change = curr_cp - prev_cp
+                                    
+                                    # VERY generous thresholds for opening moves
+                                    # Only classify as blunder if it's a truly terrible move (losing 400+ cp)
+                                    if eval_change < -400 or abs(curr_cp) > 400:
+                                        # This is a real blunder (like 1.Qh5, 2.Ke2, etc.)
+                                        classification = classify_move(
+                                            eval_before=prev_analysis.get("evaluation"),
+                                            eval_after=engine_result.get("evaluation"),
+                                            best_eval=best_analysis.get("evaluation") if best_analysis else None,
+                                            board_before=prev_board,
+                                            board_after=board,
+                                            move=move,
+                                            player_elo=player_elo,
+                                            opponent_made_error=opponent_made_error,
+                                            move_number=i
+                                        )
+                                        print(f"Move {i}: {position['san_move']} -> {classification.label} (ΔEP: {classification.delta_ep:.3f}) [opening blunder - eval_change: {eval_change:.0f}cp]")
+                                    else:
+                                        # Everything else is book in the opening
+                                        classification = MoveClassification(
+                                            label="book",
+                                            delta_ep=0.0,
+                                            color="rgba(128, 128, 128, 0.3)",
+                                            icon="📖",
+                                            description=f"Opening book move (move {i})"
+                                        )
+                                        print(f"Move {i}: {position['san_move']} -> book (opening move - eval_change: {eval_change:.0f}cp)")
+                                else:
+                                    # If we don't have evaluation data, default to book for opening
                                     classification = MoveClassification(
                                         label="book",
                                         delta_ep=0.0,
@@ -394,81 +428,67 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None) -> dict:
                                         icon="📖",
                                         description=f"Opening book move (move {i})"
                                     )
-                                    print(f"Move {i}: {position['san_move']} -> book (opening move, was {original_label})")
-                                else:
-                                    # Keep serious mistakes (blunder/mistake) as they are
-                                    print(f"Move {i}: {position['san_move']} -> {classification.label} (ΔEP: {classification.delta_ep:.3f}) [opening blunder]")
+                                    print(f"Move {i}: {position['san_move']} -> book (opening move, no evaluation)")
                             else:
-                                # If we don't have complete evaluation data, default to book for opening
-                                # This handles cases where engine analysis fails
-                                classification = MoveClassification(
-                                    label="book",
-                                    delta_ep=0.0,
-                                    color="rgba(128, 128, 128, 0.3)",
-                                    icon="📖",
-                                    description=f"Opening book move (move {i})"
+                                # For moves beyond opening, use normal classification
+                                classification = classify_move(
+                                    eval_before=prev_analysis.get("evaluation") if prev_analysis else None,
+                                    eval_after=engine_result.get("evaluation"),
+                                    best_eval=best_analysis.get("evaluation") if best_analysis else None,
+                                    board_before=prev_board,
+                                    board_after=board,
+                                    move=move,
+                                    player_elo=player_elo,
+                                    opponent_made_error=opponent_made_error,
+                                    move_number=i
                                 )
-                                print(f"Move {i}: {position['san_move']} -> book (opening move, incomplete analysis)")
+                                print(f"Move {i}: {position['san_move']} -> {classification.label} (ΔEP: {classification.delta_ep:.3f})")
                         else:
-                            # For moves beyond opening, use normal classification
-                            classification = classify_move(
-                                eval_before=prev_analysis.get("evaluation") if prev_analysis else None,
-                                eval_after=engine_result.get("evaluation"),
-                                best_eval=best_analysis.get("evaluation") if best_analysis else None,
-                                board_before=prev_board,
-                                board_after=board,
-                                move=move,
-                                player_elo=player_elo,
-                                opponent_made_error=opponent_made_error,
-                                move_number=i
+                            # Fallback classification if move reconstruction fails
+                            classification = MoveClassification(
+                                label="unknown",
+                                delta_ep=0.0,
+                                color="rgba(128, 128, 128, 0.3)",
+                                icon="?",
+                                description="Could not analyze move"
                             )
-                            print(f"Move {i}: {position['san_move']} -> {classification.label} (ΔEP: {classification.delta_ep:.3f})")
-                    else:
-                        # Fallback classification if move reconstruction fails
-                        classification = MoveClassification(
-                            label="unknown",
-                            delta_ep=0.0,
-                            color="rgba(128, 128, 128, 0.3)",
-                            icon="?",
-                            description="Could not analyze move"
-                        )
-                        print(f"Move {i}: {position['san_move']} -> unknown (move reconstruction failed)")
-                
-                analyzed_position = {
-                    **position,  # Include all position metadata
-                    "analysis": engine_result
-                }
-                
-                # Add classification if available
-                if classification:
-                    analyzed_position["classification"] = {
-                        "label": classification.label,
-                        "delta_ep": classification.delta_ep,
-                        "color": classification.color,
-                        "icon": classification.icon,
-                        "description": classification.description
+                            print(f"Move {i}: {position['san_move']} -> unknown (move reconstruction failed)")
+                    
+                    analyzed_position = {
+                        **position,  # Include all position metadata
+                        "analysis": engine_result
                     }
-                
-                analyzed_positions.append(analyzed_position)
-                
-                # Store current evaluation in history for pattern analysis
-                evaluation_history.append(engine_result.get("evaluation"))
-                
-                # Keep only last 4 evaluations for pattern analysis
-                if len(evaluation_history) > 4:
-                    evaluation_history.pop(0)
-                
-            except Exception as e:
-                # If analysis fails for one position, still include it without analysis
-                analyzed_position = {
-                    **position,
-                    "analysis": {
-                        "best_move": None,
-                        "evaluation": None,
-                        "error": f"Analysis failed: {str(e)}"
+                    
+                    # Add classification if available
+                    if classification:
+                        analyzed_position["classification"] = {
+                            "label": classification.label,
+                            "delta_ep": classification.delta_ep,
+                            "color": classification.color,
+                            "icon": classification.icon,
+                            "description": classification.description
+                        }
+                    
+                    analyzed_positions.append(analyzed_position)
+                    
+                    # Store current evaluation in history for pattern analysis
+                    evaluation_history.append(engine_result.get("evaluation"))
+                    
+                    # Keep only last 4 evaluations for pattern analysis
+                    if len(evaluation_history) > 4:
+                        evaluation_history.pop(0)
+                    
+                except Exception as e:
+                    # If analysis fails for one position, still include it without analysis
+                    analyzed_position = {
+                        **position,
+                        "analysis": {
+                            "best_move": None,
+                            "evaluation": None,
+                            "error": f"Analysis failed: {str(e)}"
+                        }
                     }
-                }
-                analyzed_positions.append(analyzed_position)
+                    analyzed_positions.append(analyzed_position)
         
         # Extract game metadata and try to get player rating from PGN
         game = chess.pgn.read_game(io.StringIO(pgn))
@@ -512,7 +532,7 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None) -> dict:
 
 
 # --- Main API function ---
-def run_analysis(pgn: str = None, fen: str = None, comprehensive: bool = False, player_elo: int = None) -> dict:
+def run_analysis(pgn: str = None, fen: str = None, comprehensive: bool = False, player_elo: int = None, progress_session_id: str = None) -> dict:
     """
     Runs analysis on either:
       - A PGN (entire game) - can be comprehensive or final position only
@@ -524,6 +544,7 @@ def run_analysis(pgn: str = None, fen: str = None, comprehensive: bool = False, 
         fen: FEN string  
         comprehensive: If True and PGN provided, analyze all positions
         player_elo: Player rating for move classification. If None, will try to extract from PGN headers.
+        progress_session_id: Optional session ID for progress tracking
     """
 
     if fen and not pgn:
@@ -534,7 +555,7 @@ def run_analysis(pgn: str = None, fen: str = None, comprehensive: bool = False, 
     if pgn:
         if comprehensive:
             # Comprehensive PGN analysis - analyze all positions with classification
-            return analyze_pgn_comprehensive(pgn, player_elo)
+            return analyze_pgn_comprehensive(pgn, player_elo, progress_session_id)
         else:
             # Original behavior - analyze final position only
             board = parse_pgn(pgn)

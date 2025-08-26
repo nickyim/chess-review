@@ -22,19 +22,28 @@ export default function Navbar() {
     }
   }
 
+  const handleGoHome = () => {
+    router.push('/')
+  }
+
   const handleLogin = () => {
     router.push('/auth')
   }
 
   return (
     <nav className="flex justify-between items-center p-4 border-b bg-white">
-      <span className="text-lg font-semibold">Chess Review</span>
+      <button
+        onClick={handleGoHome}
+        className="text-lg font-semibold text-black hover:text-gray-600 transition-colors cursor-pointer"
+      >
+        Chess Review
+      </button>
       {isAuthenticated && user ? (
         <div className="flex items-center gap-3">
           <p className="text-sm text-gray-600">{user.email}</p>
           <button
             onClick={handleLogout}
-            className="px-3 py-1 text-sm bg-gray-200 rounded hover:bg-gray-300"
+            className="px-3 py-1 text-sm bg-gray-200 rounded text-gray-600 hover:bg-gray-300"
           >
             Logout
           </button>

@@ -1,5 +1,3 @@
-# backend/engine/stockfish_runner.py
-
 from stockfish import Stockfish
 import os
 

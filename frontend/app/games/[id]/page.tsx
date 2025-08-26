@@ -17,6 +17,34 @@ interface Game {
   analyses?: any[]
 }
 
+// Helper function to extract game title from PGN
+const getGameTitle = (game: Game): string => {
+  if (game.pgn) {
+    // Extract player names from PGN headers
+    const whiteMatch = game.pgn.match(/\[White "([^"]+)"\]/)
+    const blackMatch = game.pgn.match(/\[Black "([^"]+)"\]/)
+    
+    if (whiteMatch && blackMatch) {
+      const white = whiteMatch[1]
+      const black = blackMatch[1]
+      return `${white} vs ${black}`
+    }
+    
+    // If we have one player name
+    if (whiteMatch) return `${whiteMatch[1]}'s Game`
+    if (blackMatch) return `${blackMatch[1]}'s Game`
+  }
+  
+  // If we have a URL, try to extract site info
+  if (game.url) {
+    if (game.url.includes('chess.com')) return 'Chess.com Game'
+    if (game.url.includes('lichess.org')) return 'Lichess Game'
+  }
+  
+  // Fallback to a more descriptive default
+  return 'Chess Game Analysis'
+}
+
 export default function GamePage() {
   const params = useParams()
   const gameId = params.id as string
@@ -95,8 +123,8 @@ export default function GamePage() {
   return (
     <div className="container mx-auto px-4 py-8">
       <div className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">
-          Game #{game.id}
+        <h1 className="text-3xl font-bold text-white mb-2">
+          {getGameTitle(game)}
         </h1>
         <p className="text-gray-600">
           Created: {new Date(game.created_at).toLocaleDateString()}

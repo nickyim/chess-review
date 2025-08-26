@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, forwardRef, useImperativeHandle, useCallback } from 'react'
 import { useSelector } from 'react-redux'
 import { useRouter } from 'next/navigation'
 import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
@@ -17,7 +17,21 @@ interface Game {
 // Helper function to generate descriptive game labels
 const getGameLabel = (game: Game): string => {
   if (game.pgn) {
-    // Try to extract opening from PGN
+    // Extract player names from PGN headers first
+    const whiteMatch = game.pgn.match(/\[White "([^"]+)"\]/)
+    const blackMatch = game.pgn.match(/\[Black "([^"]+)"\]/)
+    
+    if (whiteMatch && blackMatch) {
+      const white = whiteMatch[1]
+      const black = blackMatch[1]
+      return `${white} vs ${black}`
+    }
+    
+    // If we have one player name
+    if (whiteMatch) return `${whiteMatch[1]}'s Game`
+    if (blackMatch) return `${blackMatch[1]}'s Game`
+    
+    // Fallback to showing opening moves
     const moves = game.pgn.match(/\d+\.\s*([a-zA-Z][a-zA-Z0-9+#=\-x]*)/g)
     if (moves && moves.length >= 2) {
       const firstMoves = moves.slice(0, 3).map(move => 
@@ -36,16 +50,26 @@ const getGameLabel = (game: Game): string => {
     // Extract domain from URL for better labeling
     try {
       const domain = new URL(game.url).hostname.replace('www.', '')
+      if (domain.includes('chess.com')) return 'Chess.com Game'
+      if (domain.includes('lichess.org')) return 'Lichess Game'
       return `Game from ${domain}`
     } catch {
       return 'External Game'
     }
   }
   
-  return `Analysis #${game.id}`
+  return `Chess Analysis #${game.id}`
 }
 
-export default function GameHistory() {
+interface GameHistoryHandle {
+  refreshGames: () => void
+}
+
+interface GameHistoryProps {
+  isAnalyzing?: boolean
+}
+
+const GameHistory = forwardRef<GameHistoryHandle, GameHistoryProps>(({ isAnalyzing = false }, ref) => {
   const [games, setGames] = useState<Game[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -58,39 +82,44 @@ export default function GameHistory() {
   const accessToken = useSelector(selectAccessToken)
   const router = useRouter()
 
-  useEffect(() => {
-    const fetchGames = async () => {
-      if (!user || !accessToken) {
-        setLoading(false)
-        return
-      }
-
-      try {
-        setLoading(true)
-        const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games`, {
-          headers: {
-            'Authorization': `Bearer ${accessToken}`,
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        })
-        
-        if (!response.ok) {
-          throw new Error('Failed to fetch games')
-        }
-        
-        const data = await response.json()
-        // The backend returns { games: [...] }, so we need data.games
-        setGames(data.games || [])
-      } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to fetch games')
-      } finally {
-        setLoading(false)
-      }
+  const fetchGames = useCallback(async () => {
+    if (!user || !accessToken) {
+      setLoading(false)
+      return
     }
 
-    fetchGames()
+    try {
+      setLoading(true)
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games`, {
+        headers: {
+          'Authorization': `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        credentials: 'include',
+      })
+      
+      if (!response.ok) {
+        throw new Error('Failed to fetch games')
+      }
+      
+      const data = await response.json()
+      // The backend returns { games: [...] }, so we need data.games
+      setGames(data.games || [])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to fetch games')
+    } finally {
+      setLoading(false)
+    }
   }, [user, accessToken])
+
+  // Expose refresh function through ref
+  useImperativeHandle(ref, () => ({
+    refreshGames: fetchGames
+  }))
+
+  useEffect(() => {
+    fetchGames()
+  }, [fetchGames])
 
   const handleDeleteGame = async (gameId: number) => {
     try {
@@ -151,8 +180,12 @@ export default function GameHistory() {
         {games.map((game) => (
           <div 
             key={game.id} 
-            className="border rounded-lg p-4 hover:bg-gray-50 cursor-pointer transition-colors"
-            onClick={() => router.push(`/games/${game.id}`)}
+            className={`border rounded-lg p-4 transition-colors ${
+              isAnalyzing 
+                ? 'cursor-not-allowed opacity-60' 
+                : 'hover:bg-gray-50 cursor-pointer'
+            }`}
+            onClick={() => !isAnalyzing && router.push(`/games/${game.id}`)}
           >
             <div className="flex justify-between items-start">
               <div className="flex-1">
@@ -182,8 +215,9 @@ export default function GameHistory() {
                 )}
                 <button
                   onClick={(e) => confirmDelete(game, e)}
-                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition-colors"
-                  title="Delete game"
+                  disabled={isAnalyzing || deleting}
+                  className="text-red-500 hover:text-red-700 p-1 rounded hover:bg-red-50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
+                  title={isAnalyzing ? "Cannot delete while analyzing" : "Delete game"}
                 >
                   <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
@@ -228,4 +262,8 @@ export default function GameHistory() {
       )}
     </div>
   )
-}
+})
+
+GameHistory.displayName = 'GameHistory'
+
+export default GameHistory

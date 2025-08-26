@@ -1,23 +1,183 @@
 'use client'
 
-import React, { useState } from 'react'
+import React, { useState, useRef, useEffect } from 'react'
 import { useSelector } from 'react-redux'
 import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
 
 interface GameInputProps {
   onGameSubmitted?: (gameId: number) => void
+  onProgressUpdate?: () => void // New callback to refresh game history
+  onSubmittingStateChange?: (isSubmitting: boolean) => void // New callback for submitting state
 }
 
-export default function GameInput({ onGameSubmitted }: GameInputProps) {
+export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmittingStateChange }: GameInputProps) {
   const [pgn, setPgn] = useState('')
   const [fen, setFen] = useState('')
   const [url, setUrl] = useState('')
   const [playerElo, setPlayerElo] = useState(1500)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [analysisProgress, setAnalysisProgress] = useState<{
+    current: number
+    total: number
+    percentage: number
+    description: string
+  } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
+  const eventSourceRef = useRef<EventSource | null>(null)
   const user = useSelector(selectUser)
   const accessToken = useSelector(selectAccessToken)
+
+  // Cleanup effect
+  useEffect(() => {
+    return () => {
+      // Close EventSource connection on component unmount
+      if (eventSourceRef.current) {
+        eventSourceRef.current.close()
+      }
+    }
+  }, [])
+
+  // Notify parent about submitting state changes
+  useEffect(() => {
+    if (onSubmittingStateChange) {
+      onSubmittingStateChange(isSubmitting)
+    }
+  }, [isSubmitting, onSubmittingStateChange])
+
+  // Function to stream progress updates for PGN analysis
+  const streamProgressUpdates = (sessionId: string, gameId: number) => {
+    // Close existing connection if any
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+    }
+
+    const eventSource = new EventSource(
+      `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/progress/${sessionId}`
+    )
+    eventSourceRef.current = eventSource
+
+    eventSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data)
+        
+        if (data.error) {
+          setError(`Progress tracking error: ${data.error}`)
+          eventSource.close()
+          setIsSubmitting(false)
+          return
+        }
+
+        // Update progress
+        setAnalysisProgress({
+          current: data.current || 0,
+          total: data.total || 1,
+          percentage: data.percentage || 0,
+          description: data.description || 'Processing...'
+        })
+
+        // Check if completed
+        if (data.completed) {
+          eventSource.close()
+          setAnalysisProgress(null)
+          setIsSubmitting(false)
+          setSuccess('Game analyzed successfully!')
+          
+          // Refresh game history
+          if (onProgressUpdate) {
+            onProgressUpdate()
+          }
+          
+          // Call completion callback
+          if (onGameSubmitted) {
+            onGameSubmitted(gameId)
+          }
+        }
+      } catch (err) {
+        console.error('Error parsing progress data:', err)
+      }
+    }
+
+    eventSource.onerror = (event) => {
+      console.error('EventSource error:', event)
+      eventSource.close()
+      setAnalysisProgress(null)
+      setIsSubmitting(false)
+      setError('Progress streaming connection lost. Please check your game history for results.')
+    }
+
+    // Timeout after 5 minutes
+    setTimeout(() => {
+      if (eventSource.readyState !== EventSource.CLOSED) {
+        eventSource.close()
+        setAnalysisProgress(null)
+        setIsSubmitting(false)
+        setError('Analysis took longer than expected - please check your game history')
+      }
+    }, 300000) // 5 minutes
+  }
+
+  // Function to poll analysis completion for PGN games (fallback)
+  const pollAnalysisCompletion = async (gameId: number) => {
+    let pollCount = 0
+    const maxPolls = 60 // 3 minutes max (60 * 3s = 180s)
+    
+    const pollInterval = setInterval(async () => {
+      pollCount++
+      
+      try {
+        const response = await fetch(
+          `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/${gameId}`, 
+          {
+            headers: {
+              'Authorization': `Bearer ${accessToken}`,
+            },
+            credentials: 'include',
+          }
+        )
+        
+        if (response.ok) {
+          await response.json() // Just to consume the response
+          
+          // Check if analysis exists (game has been analyzed)
+          const analysisResponse = await fetch(
+            `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/public/${gameId}`
+          )
+          
+          if (analysisResponse.ok) {
+            const publicData = await analysisResponse.json()
+            
+            if (publicData.analysis) {
+              // Analysis is complete
+              clearInterval(pollInterval)
+              setIsSubmitting(false)
+              setSuccess('Game analyzed successfully!')
+              
+              // Refresh game history
+              if (onProgressUpdate) {
+                onProgressUpdate()
+              }
+              
+              // Call completion callback
+              if (onGameSubmitted) {
+                onGameSubmitted(gameId)
+              }
+              return
+            }
+          }
+        }
+      } catch (error) {
+        console.error('Error polling completion:', error)
+      }
+      
+      // Timeout after max polls
+      if (pollCount >= maxPolls) {
+        clearInterval(pollInterval)
+        setIsSubmitting(false)
+        setError('Analysis took longer than expected - please check your game history')
+      }
+    }, 3000) // Poll every 3 seconds
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -35,15 +195,13 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
     setIsSubmitting(true)
     setError(null)
     setSuccess(null)
+    setAnalysisProgress(null)
 
     try {
-      // Determine which endpoint to use based on input type
-      let endpoint = '/api/games/analyze'
-      
-      // Use comprehensive analysis for PGN games
-      if (pgn && !fen && !url) {
-        endpoint = '/api/games/analyze/comprehensive'
-      }
+      // ALL PGN games get comprehensive analysis with progress tracking
+      // FEN and URL get simple analysis without progress
+      const isPgnAnalysis = pgn && !fen && !url
+      const endpoint = isPgnAnalysis ? '/api/games/analyze/comprehensive' : '/api/games/analyze'
       
       const response = await fetch(`${process.env.NEXT_PUBLIC_API_BASE_URL}${endpoint}`, {
         method: 'POST',
@@ -66,7 +224,6 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
       }
 
       const data = await response.json()
-      setSuccess('Game submitted successfully!')
       
       // Clear form
       setPgn('')
@@ -74,14 +231,31 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
       setUrl('')
       setPlayerElo(1500)
       
-      // Call callback if provided
-      if (onGameSubmitted && data.game_id) {
-        onGameSubmitted(data.game_id)
+      if (isPgnAnalysis && data.progress_session_id) {
+        // For PGN analysis, start streaming progress updates
+        streamProgressUpdates(data.progress_session_id, data.game_id)
+      } else if (isPgnAnalysis && data.game_id) {
+        // Fallback to polling if no progress session ID
+        pollAnalysisCompletion(data.game_id)
+      } else {
+        // For FEN/URL analysis, complete immediately (no progress needed)
+        setIsSubmitting(false)
+        setSuccess('Game submitted successfully!')
+        
+        // Refresh game history
+        if (onProgressUpdate) {
+          onProgressUpdate()
+        }
+        
+        // Call callback if provided
+        if (onGameSubmitted && data.game_id) {
+          onGameSubmitted(data.game_id)
+        }
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to submit game')
-    } finally {
       setIsSubmitting(false)
+      setAnalysisProgress(null)
     }
   }
 
@@ -109,6 +283,25 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
         </div>
       )}
 
+      {/* Progress bar for PGN analysis */}
+      {analysisProgress && (
+        <div className="bg-blue-50 border border-blue-200 text-blue-800 px-4 py-3 rounded mb-4">
+          <div className="flex items-center justify-between mb-2">
+            <span className="text-sm font-medium">{analysisProgress.description}</span>
+            <span className="text-sm">{analysisProgress.percentage}%</span>
+          </div>
+          <div className="w-full bg-blue-200 rounded-full h-2">
+            <div 
+              className="bg-blue-600 h-2 rounded-full transition-all duration-300 ease-out" 
+              style={{ width: `${analysisProgress.percentage}%` }}
+            ></div>
+          </div>
+          <div className="text-xs text-blue-600 mt-1">
+            {analysisProgress.current} of {analysisProgress.total} positions analyzed
+          </div>
+        </div>
+      )}
+
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label htmlFor="pgn" className="block text-sm font-medium text-gray-700 mb-2">
@@ -121,6 +314,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
             placeholder="1. e4 e5 2. Nf3 Nc6 3. Bb5..."
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
             rows={4}
+            disabled={isSubmitting}
           />
           <p className="text-xs text-gray-500 mt-1">
             Paste the full PGN of your game here
@@ -138,6 +332,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
             onChange={(e) => setFen(e.target.value)}
             placeholder="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+            disabled={isSubmitting}
           />
           <p className="text-xs text-gray-500 mt-1">
             Enter a specific position in FEN notation
@@ -155,6 +350,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://www.chess.com/game/..."
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+            disabled={isSubmitting}
           />
           <p className="text-xs text-gray-500 mt-1">
             Link to a game on Lichess, Chess.com, or other chess platforms
@@ -175,6 +371,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
             step="50"
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
             placeholder="1500"
+            disabled={isSubmitting}
           />
           <p className="text-xs text-gray-500 mt-1">
             Your chess rating helps calibrate move analysis. If your PGN contains rating info (WhiteElo/BlackElo), it will be used automatically.
@@ -185,9 +382,9 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="bg-blue-600 text-white px-4 py-2 rounded-md hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed min-w-[140px]"
           >
-            {isSubmitting ? 'Submitting...' : 'Submit for Analysis'}
+            {isSubmitting ? 'Analyzing...' : 'Submit for Analysis'}
           </button>
         </div>
       </form>
