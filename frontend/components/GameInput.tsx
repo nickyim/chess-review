@@ -12,6 +12,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
   const [pgn, setPgn] = useState('')
   const [fen, setFen] = useState('')
   const [url, setUrl] = useState('')
+  const [playerElo, setPlayerElo] = useState(1500)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
@@ -55,6 +56,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
           pgn: pgn || undefined,
           fen: fen || undefined,
           url: url || undefined,
+          ...(playerElo !== 1500 && { player_elo: playerElo }), // Only send if user changed it
         }),
       })
 
@@ -70,6 +72,7 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
       setPgn('')
       setFen('')
       setUrl('')
+      setPlayerElo(1500)
       
       // Call callback if provided
       if (onGameSubmitted && data.game_id) {
@@ -155,6 +158,26 @@ export default function GameInput({ onGameSubmitted }: GameInputProps) {
           />
           <p className="text-xs text-gray-500 mt-1">
             Link to a game on Lichess, Chess.com, or other chess platforms
+          </p>
+        </div>
+
+        <div>
+          <label htmlFor="playerElo" className="block text-sm font-medium text-gray-700 mb-2">
+            Your Rating (optional - will auto-detect from PGN if available)
+          </label>
+          <input
+            type="number"
+            id="playerElo"
+            value={playerElo}
+            onChange={(e) => setPlayerElo(parseInt(e.target.value) || 1500)}
+            min="800"
+            max="3000"
+            step="50"
+            className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
+            placeholder="1500"
+          />
+          <p className="text-xs text-gray-500 mt-1">
+            Your chess rating helps calibrate move analysis. If your PGN contains rating info (WhiteElo/BlackElo), it will be used automatically.
           </p>
         </div>
 

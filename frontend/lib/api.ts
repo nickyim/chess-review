@@ -172,7 +172,7 @@ export const gamesApi = {
   getGames: () => api.get('/games'),
   getGame: (id: string) => api.get(`/games/${id}`),
   createGame: (gameData: any) => api.post('/games', gameData),
-  createComprehensiveAnalysis: (gameData: { pgn: string }) => api.post('/games/analyze/comprehensive', gameData),
+  createComprehensiveAnalysis: (gameData: { pgn: string; player_elo?: number }) => api.post('/games/analyze/comprehensive', gameData),
   updateGame: (id: string, gameData: any) => api.put(`/games/${id}`, gameData),
   deleteGame: (id: string) => api.delete(`/games/${id}`),
 }

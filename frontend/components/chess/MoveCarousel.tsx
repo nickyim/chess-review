@@ -46,7 +46,13 @@ export default function MoveCarousel({
     if (mode === 'fen') {
       return Math.max(0, Math.min(moves.length - 1, activeIndex))
     } else {
-      const k = Math.max(0, Math.min(moves.length - 1, activeIndex))
+      // For PGN mode: activeIndex 0 = starting position (no move highlighted)
+      // activeIndex 1 = after first move, activeIndex 2 = after second move, etc.
+      if (activeIndex === 0) {
+        return -1 // No move should be highlighted at starting position
+      }
+      
+      const k = Math.max(0, Math.min(moves.length, activeIndex)) - 1 // Adjust for 0-based move indexing
       const full = Math.floor(k / 2)
       const offset = k % 2 === 0 ? 1 : 2
       return full * 3 + offset
@@ -57,7 +63,7 @@ export default function MoveCarousel({
 
   useEffect(() => {
     const container = containerRef.current
-    const node = itemRefs.current[activeItemIndex]
+    const node = activeItemIndex >= 0 ? itemRefs.current[activeItemIndex] : null
     
     if (!container || !node) return
     
@@ -100,7 +106,7 @@ export default function MoveCarousel({
       >
         {items.length > 2 && <div aria-hidden className="shrink-0" style={{ width: '40%' }} />}
         {items.map((it, i) => {
-          const isActive = i === activeItemIndex
+          const isActive = i === activeItemIndex && activeItemIndex >= 0 // Only highlight if activeItemIndex is valid
           const base =
             it.type === 'num'
               ? 'text-gray-500 border border-gray-300 bg-white'

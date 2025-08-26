@@ -206,7 +206,7 @@ export default function AnalysisView({
         <div className="flex-1" /> {/* Spacer */}
         <button
           onClick={toggleOrientation}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded-md transition-colors"
+          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded-md transition-colors text-black"
           title={`Switch to ${orientation === 'white' ? 'black' : 'white'} perspective`}
         >
           <span className="text-lg">{orientation === 'white' ? '♔' : '♚'}</span>

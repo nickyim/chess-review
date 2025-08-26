@@ -25,6 +25,7 @@ class GameCreate(BaseModel):
     pgn: Optional[str] = Field(None, description="PGN of the chess game")
     fen: Optional[str] = Field(None, description="FEN of a key/final position")
     url: Optional[str] = Field(None, description="Source URL (e.g., chess.com)")
+    player_elo: Optional[int] = Field(1500, description="Player rating for move classification")
 
     @model_validator(mode="after")
     def exactly_one_field(self):
@@ -160,7 +161,8 @@ async def analyze_and_save(
     try:
         analysis_result = run_analysis(
             pgn=game.pgn,
-            fen=game.fen
+            fen=game.fen,
+            player_elo=body.player_elo or 1500
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
@@ -208,7 +210,8 @@ async def analyze_pgn_comprehensive(
     try:
         analysis_result = run_analysis(
             pgn=game.pgn,
-            comprehensive=True
+            comprehensive=True,
+            player_elo=body.player_elo or 1500
         )
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
