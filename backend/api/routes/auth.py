@@ -289,10 +289,10 @@ async def register(
 
 @router.post("/refresh", response_model=TokenResponse)
 async def refresh_token(
-    request: RefreshRequest,
     req: Request,
     response: Response,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    request: RefreshRequest = RefreshRequest()  # Default empty request
 ):
     """Refresh access token using refresh token"""
     try:

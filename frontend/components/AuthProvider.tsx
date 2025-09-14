@@ -139,7 +139,16 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const handleUserActivity = useCallback(() => {
     dispatch(updateLastActivity())
-  }, [dispatch])
+    
+    // Reset idle warning if it's currently shown
+    if (isIdleWarningShown) {
+      dispatch(extendIdleTimeout())
+      if (warningTimerRef.current) {
+        clearTimeout(warningTimerRef.current)
+        warningTimerRef.current = null
+      }
+    }
+  }, [dispatch, isIdleWarningShown])
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -178,27 +187,44 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const handleProactiveRefresh = useCallback(() => {
     if (isAuthenticated && auth.accessTokenMeta) {
       const now = Date.now()
-      if (now >= auth.accessTokenMeta.willRefreshAt && auth.refreshAttempts === 0) {
+      const timeSinceLastActivity = now - auth.lastActivity
+      const maxIdleBeforeRefresh = (IDLE_TIMEOUT_MINUTES - 2) * 60 * 1000 // Stop refreshing 2 minutes before idle timeout
+      
+      // Only refresh if:
+      // 1. It's time to refresh the token
+      // 2. No refresh attempts in progress
+      // 3. User has been active recently (not idle for too long)
+      if (
+        now >= auth.accessTokenMeta.willRefreshAt && 
+        auth.refreshAttempts === 0 &&
+        timeSinceLastActivity < maxIdleBeforeRefresh
+      ) {
+        console.log('AuthProvider: Proactively refreshing token due to upcoming expiry')
         dispatch(refreshToken())
+      } else if (timeSinceLastActivity >= maxIdleBeforeRefresh) {
+        console.log('AuthProvider: Skipping token refresh due to user inactivity')
       }
     }
-  }, [isAuthenticated, auth.accessTokenMeta, auth.refreshAttempts, dispatch])
+  }, [isAuthenticated, auth.accessTokenMeta, auth.refreshAttempts, auth.lastActivity, dispatch])
 
   useEffect(() => {
     if (isAuthenticated && auth.accessTokenMeta) {
       if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
       const now = Date.now()
       const timeUntilRefresh = Math.max(0, auth.accessTokenMeta.willRefreshAt - now)
+      
       if (timeUntilRefresh > 0) {
         refreshTimerRef.current = setTimeout(handleProactiveRefresh, timeUntilRefresh)
       } else {
+        // Check if we should refresh immediately
         handleProactiveRefresh()
       }
+      
       return () => {
         if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current)
       }
     }
-  }, [isAuthenticated, auth.accessTokenMeta, handleProactiveRefresh])
+  }, [isAuthenticated, auth.accessTokenMeta, auth.lastActivity, handleProactiveRefresh]) // Added auth.lastActivity dependency
 
   // --- 4. Idle warning extension ---
   function handleExtendIdleTimeout() {

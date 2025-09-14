@@ -5,6 +5,7 @@ import { Chess } from 'chess.js'
 import ChessBoard from './ChessBoard'
 import MoveCarousel from './MoveCarousel'
 import ActionButtons, { ActionType } from './ActionButtons'
+import MoveClassificationOverlay from './MoveClassificationOverlay'
 
 interface ComprehensiveAnalysisProps {
   analysisData: {
@@ -279,25 +280,36 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
         </button>
       </div>
 
-      {/* Chess board with classification icon overlay */}
-      <div className="relative">
-        <ChessBoard fen={currentFen} squareStyles={squareStyles} orientation={orientation} />
-        
-        {/* Classification icon overlay */}
-        {currentClassification && (
-          <div className="absolute top-2 right-2 bg-white/90 rounded-full px-2 py-1 shadow-md border">
-            <div className="flex items-center gap-1">
-              {currentClassification.icon && (
-                <span className="text-lg" title={currentClassification.description}>
-                  {currentClassification.icon}
+      {/* Chess board with move classification overlay */}
+      <div className="flex justify-center">
+        <div className="relative inline-block">
+          <ChessBoard fen={currentFen} squareStyles={squareStyles} orientation={orientation} />
+          
+          {/* Move classification overlay on the destination square */}
+          {currentClassification && currentPosition?.uci_move && (
+            <MoveClassificationOverlay
+              classification={currentClassification}
+              toSquare={currentPosition.uci_move.substring(2, 4)} // Extract destination square
+              boardOrientation={orientation}
+            />
+          )}
+          
+          {/* Classification info panel */}
+          {currentClassification && (
+            <div className="absolute top-2 right-2 bg-white/90 rounded-full px-2 py-1 shadow-md border">
+              <div className="flex items-center gap-1">
+                {currentClassification.icon && (
+                  <span className="text-lg" title={currentClassification.description}>
+                    {currentClassification.icon}
+                  </span>
+                )}
+                <span className="text-sm font-medium text-gray-700 capitalize">
+                  {currentClassification.label}
                 </span>
-              )}
-              <span className="text-sm font-medium text-gray-700 capitalize">
-                {currentClassification.label}
-              </span>
+              </div>
             </div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Move carousel */}

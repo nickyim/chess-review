@@ -99,7 +99,11 @@ export const refreshToken = createAsyncThunk(
   'auth/refreshToken',
   async (_, { rejectWithValue }) => {
     try {
-      const response = await apiRequest('/auth/refresh', { method: 'POST' })
+      // Send empty body since refresh token is in HTTP-only cookie
+      const response = await apiRequest('/auth/refresh', { 
+        method: 'POST',
+        body: JSON.stringify({})  // Send empty object to satisfy Pydantic validation
+      })
       return response
     } catch (error) {
       return rejectWithValue(error instanceof Error ? error.message : 'Refresh failed')
