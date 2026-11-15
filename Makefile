@@ -46,8 +46,14 @@ api: migrate ## Start only the API
 web: ## Start only the frontend
 	cd frontend && npm run dev
 
-test: ## Run backend tests
-	cd backend && $(PY) -m pytest -q
+TEST_DATABASE_URL := postgresql://chess:chess@localhost:5433/chess_review_test
+
+test: db ## Run backend tests (against a separate chess_review_test DB)
+	@docker compose exec -T db psql -U chess -d postgres -Atc \
+		"select 1 from pg_database where datname='chess_review_test'" | grep -q 1 \
+		|| docker compose exec -T db createdb -U chess chess_review_test
+	cd backend && DATABASE_URL=$(TEST_DATABASE_URL) $(ALEMBIC) upgrade head
+	cd backend && TEST_DATABASE_URL=$(TEST_DATABASE_URL) $(PY) -m pytest -q
 
 backup: ## Dump the local database to backups/<timestamp>.sql
 	@mkdir -p backups
