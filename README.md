@@ -131,6 +131,10 @@ alembic upgrade head
 
    You should see ✅ "Stockfish is running!"
 
+   > The binary lives at `backend/engine/bin/stockfish` and is **gitignored**, so
+   > every machine (and Docker image build) needs its own copy. The path is fixed;
+   > it is not read from an environment variable.
+
 6. **Start FastAPI**
 ```bash
 uvicorn main:app --reload
@@ -256,7 +260,7 @@ chess-review/
 │   │   ├── store.ts           # Redux Toolkit configuration
 │   │   └── slices/            # Redux state slices
 │   └── types/                  # TypeScript type definitions
-└── docker-compose.yml          # Container orchestration
+└── Dockerfile.backend          # Backend container image
 ```
 
 ### Key Component Interactions
@@ -273,6 +277,7 @@ chess-review/
 ### Backend Testing
 ```bash
 cd backend
+pip install -r requirements-dev.txt
 python -m pytest tests/ -v
 python test_stockfish.py  # Verify Stockfish integration
 ```
@@ -317,9 +322,24 @@ COOKIE_SECURE=true
 CORS_ALLOWED_ORIGINS=https://yourdomain.com,https://www.yourdomain.com
 ENVIRONMENT=production
 
-# Stockfish
-STOCKFISH_PATH=/app/engine/bin/stockfish
+# Hosts the API will answer to in production (Host header, comma-separated)
+ALLOWED_HOSTS=api.yourdomain.com
+
+# Stockfish engine pool
+STOCKFISH_POOL_SIZE=2                    # max concurrent Stockfish processes
+STOCKFISH_DEPTH=15                       # search depth per position
+STOCKFISH_ACQUIRE_TIMEOUT_SECONDS=30     # wait for a free engine before returning 503
+
+# Rate limits (per minute; in-memory, per process)
+RATE_LIMIT_MOVE_ANALYSIS_PER_MIN=30      # per user, single-move analysis
+RATE_LIMIT_GAME_ANALYSIS_PER_MIN=5       # per user, full game analysis
+RATE_LIMIT_LOGIN_PER_MIN=5               # per IP, login/register
+RATE_LIMIT_REFRESH_PER_MIN=10            # per IP, token refresh
 ```
+
+In production the app refuses to start if `SECRET_KEY`, `CSRF_SECRET` or
+`JWT_SIGNING_KEY` still have their development defaults, or if `COOKIE_SECURE` is false.
+The rate limiter is in-memory, so run a single worker or move it to Redis before scaling out.
 
 **Frontend (.env.local):**
 ```env
