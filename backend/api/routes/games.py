@@ -338,33 +338,27 @@ class SingleMoveAnalysisResponse(BaseModel):
 
 def _analyze_single_move(board_before: chess.Board, move: chess.Move, player_elo: int) -> Dict[str, Any]:
     """Blocking engine work for /analyze/move; runs in a worker thread."""
-    from engine.stockfish_runner import run_stockfish_analysis
+    from engine.stockfish_runner import analyze_position
     from analysis.classifier import classify_move
 
     board_after = board_before.copy()
     board_after.push(move)
 
-    analysis_before = run_stockfish_analysis(board_before.fen())
+    # One MultiPV-2 search before the move gives the best move, the value of
+    # best play, and the second-best line (for "only good move" detection).
+    analysis_before = analyze_position(board_before.fen(), multipv=2)
     best_move_uci = analysis_before.get("best_move")
-
-    analysis_after = run_stockfish_analysis(board_after.fen())
-    analysis_best = analysis_after
-
-    # If the engine's top choice wasn't played, evaluate it for comparison.
-    # (If it was, the "after" position already is the best position.)
-    if best_move_uci and best_move_uci != move.uci():
-        best_move = chess.Move.from_uci(best_move_uci)
-        if best_move in board_before.legal_moves:
-            board_best = board_before.copy()
-            board_best.push(best_move)
-            analysis_best = run_stockfish_analysis(board_best.fen())
+    lines_before = analysis_before.get("lines") or []
+    analysis_after = analyze_position(board_after.fen(), multipv=1)
 
     classification_dict = None
     try:
         classification = classify_move(
             eval_before=analysis_before.get("evaluation"),
             eval_after=analysis_after.get("evaluation"),
-            best_eval=analysis_best.get("evaluation"),
+            best_eval=analysis_before.get("evaluation"),
+            best_move_uci=best_move_uci,
+            second_best_eval=lines_before[1]["evaluation"] if len(lines_before) > 1 else None,
             board_before=board_before,
             board_after=board_after,
             move=move,
@@ -391,7 +385,7 @@ def _analyze_single_move(board_before: chess.Board, move: chess.Move, player_elo
         "analysis": {
             "best_move": best_move_uci,
             "evaluation": analysis_after.get("evaluation"),
-            "best_evaluation": analysis_best.get("evaluation"),
+            "best_evaluation": analysis_before.get("evaluation"),
         },
         "classification": classification_dict,
     }

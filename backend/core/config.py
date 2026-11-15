@@ -54,7 +54,7 @@ class Settings(BaseSettings):
 
     # Chess engine
     STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes
-    STOCKFISH_DEPTH: int = 15
+    STOCKFISH_DEPTH: int = 20
     STOCKFISH_ACQUIRE_TIMEOUT_SECONDS: float = 30.0
 
     # Analysis rate limits (per user)

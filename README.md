@@ -298,7 +298,7 @@ ALLOWED_HOSTS=api.yourdomain.com
 
 # Stockfish engine pool
 STOCKFISH_POOL_SIZE=2                    # max concurrent Stockfish processes
-STOCKFISH_DEPTH=15                       # search depth per position
+STOCKFISH_DEPTH=20                       # search depth per position
 STOCKFISH_ACQUIRE_TIMEOUT_SECONDS=30     # wait for a free engine before returning 503
 
 # Rate limits (per minute; in-memory, per process)

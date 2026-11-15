@@ -1,10 +1,14 @@
 """
-Pooled Stockfish engine access.
+Pooled Stockfish engine access (via python-chess's UCI driver).
 
-Starting a Stockfish process is expensive, and a full game analysis makes
-two or three engine calls per position. Instead of spawning a process per
-call, we keep a small pool of long-lived engines and hand them out one
-caller at a time (a Stockfish instance is not safe to share between threads).
+Starting a Stockfish process is expensive, so we keep a small pool of
+long-lived engines and hand them out one caller at a time (an engine is not
+safe to share between threads).
+
+Evaluations are returned as {"type": "cp" | "mate", "value": int} from
+White's point of view (positive = good for White). For mate, `value` is the
+number of moves to mate, positive if White mates. A position that is already
+checkmate is reported as {"type": "mate", "value": 0, "winner": "white"|"black"}.
 """
 
 import logging
@@ -12,9 +16,10 @@ import os
 import queue
 import threading
 from contextlib import contextmanager
-from typing import Iterator, Optional
+from typing import Any, Dict, Iterator, List, Optional
 
-from stockfish import Stockfish
+import chess
+import chess.engine
 
 from core.config import settings
 
@@ -29,20 +34,25 @@ class EngineUnavailableError(RuntimeError):
 
 
 class StockfishPool:
-    def __init__(self, path: str, size: int, depth: int):
+    def __init__(self, path: str, size: int):
         self._path = path
         self._size = max(1, size)
-        self._depth = depth
-        self._idle: "queue.Queue[Stockfish]" = queue.Queue()
+        self._idle: "queue.Queue[chess.engine.SimpleEngine]" = queue.Queue()
         self._created = 0
         self._lock = threading.Lock()
 
-    def _new_engine(self) -> Stockfish:
+    @property
+    def size(self) -> int:
+        return self._size
+
+    def _new_engine(self) -> chess.engine.SimpleEngine:
         if not os.path.exists(self._path):
             raise FileNotFoundError(f"Stockfish binary not found at {self._path}")
-        return Stockfish(path=self._path, depth=self._depth)
+        engine = chess.engine.SimpleEngine.popen_uci(self._path)
+        engine.configure({"Threads": 1, "Hash": 64})
+        return engine
 
-    def _acquire(self, timeout: float) -> Stockfish:
+    def _acquire(self, timeout: float) -> chess.engine.SimpleEngine:
         # Reuse an idle engine if there is one.
         try:
             return self._idle.get_nowait()
@@ -68,13 +78,19 @@ class StockfishPool:
         except queue.Empty:
             raise EngineUnavailableError("All chess engines are busy, try again shortly")
 
-    def _discard(self, engine: Stockfish) -> None:
+    def _discard(self, engine: chess.engine.SimpleEngine) -> None:
         with self._lock:
             self._created -= 1
-        _quit(engine)
+        try:
+            engine.quit()
+        except Exception:
+            try:
+                engine.close()
+            except Exception:
+                pass
 
     @contextmanager
-    def engine(self, timeout: Optional[float] = None) -> Iterator[Stockfish]:
+    def engine(self, timeout: Optional[float] = None) -> Iterator[chess.engine.SimpleEngine]:
         timeout = settings.STOCKFISH_ACQUIRE_TIMEOUT_SECONDS if timeout is None else timeout
         engine = self._acquire(timeout)
         try:
@@ -95,39 +111,67 @@ class StockfishPool:
             self._discard(engine)
 
 
-def _quit(engine: Stockfish) -> None:
-    # stockfish==3.28 has no public quit method; this is what its __del__ does.
+engine_pool = StockfishPool(path=STOCKFISH_PATH, size=settings.STOCKFISH_POOL_SIZE)
+
+
+def score_to_eval(score: chess.engine.PovScore, board: chess.Board) -> Dict[str, Any]:
+    """Convert a python-chess score to our White-POV evaluation dict."""
+    white = score.white()
+    if white.is_mate():
+        mate = white.mate()
+        if mate == 0:
+            # Side to move is checkmated.
+            return {"type": "mate", "value": 0, "winner": "black" if board.turn == chess.WHITE else "white"}
+        return {"type": "mate", "value": mate}
+    return {"type": "cp", "value": white.score()}
+
+
+def _terminal_eval(board: chess.Board) -> Optional[Dict[str, Any]]:
+    """Evaluation for positions with no legal moves (engines don't search these)."""
+    if board.is_checkmate():
+        return {"type": "mate", "value": 0, "winner": "black" if board.turn == chess.WHITE else "white"}
+    if board.is_stalemate() or board.is_insufficient_material():
+        return {"type": "cp", "value": 0}
+    return None
+
+
+def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) -> Dict[str, Any]:
+    """Evaluate a position and return the engine's top `multipv` moves.
+
+    Returns {"best_move", "evaluation", "lines": [{"move", "evaluation"}, ...]}.
+    `evaluation` is the score of the best line (the position's value with best
+    play). Blocking: call from a worker thread, not the event loop.
+    """
+    board = chess.Board(fen)
+    terminal = _terminal_eval(board)
+    if terminal is not None:
+        return {"best_move": None, "evaluation": terminal, "lines": []}
+
+    limit = chess.engine.Limit(depth=depth or settings.STOCKFISH_DEPTH)
     try:
-        engine._put("quit")
-        engine._stockfish.wait(timeout=2)
-    except Exception:
-        try:
-            engine._stockfish.kill()
-        except Exception:
-            pass
-
-
-engine_pool = StockfishPool(
-    path=STOCKFISH_PATH,
-    size=settings.STOCKFISH_POOL_SIZE,
-    depth=settings.STOCKFISH_DEPTH,
-)
-
-
-def run_stockfish_analysis(fen: str):
-    """Evaluate a position. Blocking: call from a worker thread, not the event loop."""
-    try:
-        with engine_pool.engine() as stockfish:
-            stockfish.set_fen_position(fen)
-            best_move = stockfish.get_best_move()
-            evaluation = stockfish.get_evaluation()
+        with engine_pool.engine() as engine:
+            infos = engine.analyse(board, limit, multipv=multipv)
     except (FileNotFoundError, EngineUnavailableError):
         raise
     except Exception as e:
         logger.exception("Stockfish analysis failed for FEN %s", fen)
         raise RuntimeError(f"Failed to run analysis: {e}") from e
 
-    return {
-        "best_move": best_move,
-        "evaluation": evaluation,
-    }
+    if isinstance(infos, dict):  # multipv=1 may return a single dict
+        infos = [infos]
+    lines: List[Dict[str, Any]] = []
+    for info in infos:
+        pv = info.get("pv") or []
+        if not pv or "score" not in info:
+            continue
+        lines.append({"move": pv[0].uci(), "evaluation": score_to_eval(info["score"], board)})
+
+    if not lines:
+        raise RuntimeError("Engine returned no principal variation")
+    return {"best_move": lines[0]["move"], "evaluation": lines[0]["evaluation"], "lines": lines}
+
+
+def run_stockfish_analysis(fen: str) -> Dict[str, Any]:
+    """Evaluate a position: {"best_move", "evaluation"}. Blocking."""
+    result = analyze_position(fen, multipv=1)
+    return {"best_move": result["best_move"], "evaluation": result["evaluation"]}
