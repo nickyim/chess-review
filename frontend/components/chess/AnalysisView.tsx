@@ -7,6 +7,13 @@ import MoveCarousel from './MoveCarousel'
 import ActionButtons, { ActionType } from './ActionButtons'
 import MoveClassificationOverlay from './MoveClassificationOverlay'
 import { gamesApi } from '../../lib/api'
+import {
+  BoardControls,
+  BEST_MOVE_ARROW_COLOR,
+  useBoardOrientation,
+  useMoveKeyboardNav,
+  useShowBestMoves,
+} from './boardControls'
 
 type SquareStyles = Record<string, React.CSSProperties>
 
@@ -78,7 +85,8 @@ export default function AnalysisView({
   const [activeIndex, setActiveIndex] = useState<number>(initialIdx || 0)
   const [hintIsRetry, setHintIsRetry] = useState(false)
   const [squareStyles, setSquareStyles] = useState<SquareStyles>({})
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const { orientation, flip: toggleOrientation } = useBoardOrientation()
+  const [showBestMoves, setShowBestMoves] = useShowBestMoves()
   const undoStack = useRef<{ 
     moves: string[]; 
     active: number; 
@@ -114,10 +122,6 @@ export default function AnalysisView({
 
   // Use mode override if provided, otherwise determine based on initial moves
   const mode: 'pgn' | 'fen' = modeOverride || (safeMoves.length > 0 ? 'pgn' : 'fen')
-
-  const toggleOrientation = () => {
-    setOrientation(prev => prev === 'white' ? 'black' : 'white')
-  }
 
   // Derived FEN for the current cursor
   const currentFen = useMemo(() => {
@@ -220,10 +224,14 @@ export default function AnalysisView({
 
   // BEST — apply engine move to currentFen, append SAN, advance cursor
   const handleBest = useCallback(() => {
-    if (!bestMoveUci) return
+    const latestSingleMove = singleMoveStack.length > 0 ? singleMoveStack[singleMoveStack.length - 1] : null
+    // In single-move mode the API returned the best move from the position the player
+    // moved from (fen_before); the `bestMoveUci` prop is for the original position only.
+    const effectiveBestUci = latestSingleMove?.bestMoveUci || bestMoveUci
+    if (!effectiveBestUci) return
     
     try {
-      if (singleMoveStack.length > 0) {
+      if (latestSingleMove) {
         // Single move mode: show best move position        
         // Get the position before the player's move
         const positionBeforePlayerMove = singleMoveStack.length > 1 
@@ -232,11 +240,11 @@ export default function AnalysisView({
         
         const chBefore = new Chess()
         chBefore.load(positionBeforePlayerMove)
-        const { from, to, promo } = uciToFromTo(bestMoveUci)
+        const { from, to, promo } = uciToFromTo(effectiveBestUci)
         const bestRes = chBefore.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
         
         if (!bestRes) {
-          console.warn('Failed to apply best move from original position:', bestMoveUci)
+          console.warn('Failed to apply best move from original position:', effectiveBestUci)
           return
         }
         
@@ -265,10 +273,10 @@ export default function AnalysisView({
         // Regular mode behavior
         const ch = new Chess()
         ch.load(currentFen)
-        const { from, to, promo } = uciToFromTo(bestMoveUci)
+        const { from, to, promo } = uciToFromTo(effectiveBestUci)
         const res = ch.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
         if (!res) {
-          console.warn('Failed to apply best move:', bestMoveUci)
+          console.warn('Failed to apply best move:', effectiveBestUci)
           return
         }
 
@@ -286,7 +294,7 @@ export default function AnalysisView({
         })
       }
     } catch (error) {
-      console.error('Error applying best move:', error, { bestMoveUci, currentFen })
+      console.error('Error applying best move:', error, { effectiveBestUci, currentFen })
     }
   }, [bestMoveUci, currentFen, moves, activeIndex, singleMoveStack, baseFen])
 
@@ -383,19 +391,52 @@ export default function AnalysisView({
     setSingleMoveStack([]) // Clear single move stack when navigating
   }
 
+  // Home / End: jump to the start or end of the game (same cleanup as stepping)
+  const goToEdge = (edge: 'first' | 'last') => {
+    let currentMoves = moves
+    if (hintIsRetry) {
+      const last = undoStack.current.pop()
+      if (last) currentMoves = last.moves
+      setMoves(currentMoves)
+      setHintIsRetry(false)
+    }
+    setActiveIndex(edge === 'first' ? 0 : currentMoves.length)
+    setSquareStyles({})
+    setCurrentMoveAnalysis(null)
+    setExplorationFen(null)
+    setSingleMoveStack([])
+  }
+
+  useMoveKeyboardNav({
+    onPrev,
+    onNext,
+    onFirst: () => goToEdge('first'),
+    onLast: () => goToEdge('last'),
+  })
+
+  // Green arrow for a move the user played on the board: the API's best move from the
+  // position before that move, shown only if it differs from what was played.
+  const latestSingle = singleMoveStack.length > 0 ? singleMoveStack[singleMoveStack.length - 1] : null
+  const bestMoveArrows =
+    showBestMoves && latestSingle && !latestSingle.showingBest && latestSingle.bestMoveUci &&
+    latestSingle.bestMoveUci !== latestSingle.move.uci
+      ? [{
+          startSquare: latestSingle.bestMoveUci.substring(0, 2),
+          endSquare: latestSingle.bestMoveUci.substring(2, 4),
+          color: BEST_MOVE_ARROW_COLOR,
+        }]
+      : []
+
   return (
     <div className="space-y-4">
-      {/* Header with orientation toggle */}
-      <div className="flex justify-between items-center">
-        <div className="flex-1" /> {/* Spacer */}
-        <button
-          onClick={toggleOrientation}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded-md transition-colors text-black"
-          title={`Switch to ${orientation === 'white' ? 'black' : 'white'} perspective`}
-        >
-          <span className="text-lg">{orientation === 'white' ? '♔' : '♚'}</span>
-          <span>{orientation === 'white' ? 'White' : 'Black'}</span>
-        </button>
+      {/* Header with board controls */}
+      <div className="flex justify-end items-center">
+        <BoardControls
+          orientation={orientation}
+          onFlip={toggleOrientation}
+          showBestMoves={showBestMoves}
+          onToggleBestMoves={setShowBestMoves}
+        />
       </div>
       {/* Chess board with move classification overlay */}
       <div className="flex justify-center">
@@ -405,6 +446,7 @@ export default function AnalysisView({
             squareStyles={squareStyles} 
             orientation={orientation}
             onMove={handlePlayerMove}
+            arrows={bestMoveArrows}
           />
           
           {/* Move classification overlay on the destination square */}

@@ -6,6 +6,13 @@ import ChessBoard from './ChessBoard'
 import MoveCarousel from './MoveCarousel'
 import ActionButtons, { ActionType } from './ActionButtons'
 import MoveClassificationOverlay from './MoveClassificationOverlay'
+import {
+  BoardControls,
+  BEST_MOVE_ARROW_COLOR,
+  useBoardOrientation,
+  useMoveKeyboardNav,
+  useShowBestMoves,
+} from './boardControls'
 
 interface ComprehensiveAnalysisProps {
   analysisData: {
@@ -50,7 +57,8 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
   const [hintIsRetry, setHintIsRetry] = useState(false)
   const [showingBestMove, setShowingBestMove] = useState(false)
   const [bestMoveFen, setBestMoveFen] = useState<string>('')
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white')
+  const { orientation, flip: toggleOrientation } = useBoardOrientation()
+  const [showBestMoves, setShowBestMoves] = useShowBestMoves()
   const undoStack = useRef<Array<{ index: number; showingBest: boolean; fen: string }>>([])
 
   // Helper function to convert UCI to from/to
@@ -59,10 +67,6 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
     const to = uci.substring(2, 4)
     const promo = uci.length > 4 ? uci[4] : undefined
     return { from, to, promo }
-  }
-
-  const toggleOrientation = () => {
-    setOrientation(prev => prev === 'white' ? 'black' : 'white')
   }
 
   // Get current position data
@@ -104,8 +108,29 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
   // Get current FEN - use best move FEN if showing best move, otherwise use original position FEN
   const currentFen = showingBestMove ? bestMoveFen : (currentPosition?.fen || analysisData.starting_fen || '')
   
-  // Get current best move
-  const bestMoveUci = currentPosition?.analysis?.best_move || null
+  // positions[i].fen is the board AFTER move i, and positions[i].analysis.best_move is
+  // the engine's best move FROM that board (i.e. the best reply). The best alternative
+  // to the move just played therefore lives on the previous position.
+  const prevPosition = activeIndex > 0 ? analysisData.positions[activeIndex - 1] : null
+  const playedUci = currentPosition?.uci_move || null
+
+  // Best / Hint: best alternative to the move just played. At the starting position no
+  // move has been played yet, so fall back to the best first move.
+  const bestMoveUci = (prevPosition
+    ? prevPosition.analysis?.best_move
+    : currentPosition?.analysis?.best_move) || null
+  const bestMoveBaseFen = prevPosition ? prevPosition.fen : currentPosition?.fen
+
+  // Green arrow: only when toggled on and the played move wasn't the engine's choice.
+  const bestMoveArrows = useMemo(() => {
+    if (!showBestMoves || showingBestMove || !prevPosition || !playedUci || !bestMoveUci) return []
+    if (bestMoveUci === playedUci) return []
+    return [{
+      startSquare: bestMoveUci.substring(0, 2),
+      endSquare: bestMoveUci.substring(2, 4),
+      color: BEST_MOVE_ARROW_COLOR,
+    }]
+  }, [showBestMoves, showingBestMove, prevPosition, playedUci, bestMoveUci])
 
   // Get move classification for current position
   const currentClassification = currentPosition?.classification
@@ -149,7 +174,7 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
   }
 
   const handleBest = () => {
-    if (!bestMoveUci || !currentPosition) return
+    if (!bestMoveUci || !currentPosition || !bestMoveBaseFen) return
     
     try {
       // Save current state for retry functionality
@@ -159,9 +184,9 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
         fen: showingBestMove ? bestMoveFen : currentPosition.fen 
       })
       
-      // Apply the best move to the current position
+      // Apply the best move to the position the played move was made from
       const chess = new Chess()
-      chess.load(currentPosition.fen)
+      chess.load(bestMoveBaseFen)
       const { from, to, promo } = uciToFromTo(bestMoveUci)
       const moveResult = chess.move({ from, to, promotion: promo as 'q' | 'r' | 'b' | 'n' | undefined })
       
@@ -223,6 +248,21 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
     undoStack.current = []
   }
 
+  const goTo = (index: number) => {
+    setActiveIndex(Math.max(0, Math.min(analysisData.positions.length - 1, index)))
+    setHintIsRetry(false)
+    setShowingBestMove(false)
+    setBestMoveFen('')
+    undoStack.current = []
+  }
+
+  useMoveKeyboardNav({
+    onPrev,
+    onNext,
+    onFirst: () => goTo(0),
+    onLast: () => goTo(analysisData.positions.length - 1),
+  })
+
   // Reset hint state when position changes
   useEffect(() => {
     setHintIsRetry(false)
@@ -270,20 +310,20 @@ export default function ComprehensiveAnalysis({ analysisData }: ComprehensiveAna
             <span className="ml-2 text-blue-600">({evalText})</span>
           )}
         </div>
-        <button
-          onClick={toggleOrientation}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-gray-100 hover:bg-gray-200 rounded-md transition-colors ml-4 text-black"
-          title={`Switch to ${orientation === 'white' ? 'black' : 'white'} perspective`}
-        >
-          <span className="text-lg">{orientation === 'white' ? '♔' : '♚'}</span>
-          <span>{orientation === 'white' ? 'White' : 'Black'}</span>
-        </button>
+        <div className="ml-4">
+          <BoardControls
+            orientation={orientation}
+            onFlip={toggleOrientation}
+            showBestMoves={showBestMoves}
+            onToggleBestMoves={setShowBestMoves}
+          />
+        </div>
       </div>
 
       {/* Chess board with move classification overlay */}
       <div className="flex justify-center">
         <div className="relative inline-block">
-          <ChessBoard fen={currentFen} squareStyles={squareStyles} orientation={orientation} />
+          <ChessBoard fen={currentFen} squareStyles={squareStyles} orientation={orientation} arrows={bestMoveArrows} />
           
           {/* Move classification overlay on the destination square */}
           {currentClassification && currentPosition?.uci_move && (

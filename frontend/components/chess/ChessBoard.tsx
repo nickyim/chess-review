@@ -10,14 +10,18 @@ const Chessboard = dynamic(
   { ssr: false }
 )
 
+// react-chessboard doesn't export its Arrow type from the package root
+type Arrow = NonNullable<ChessboardOptions['arrows']>[number]
+
 interface ChessBoardProps {
   fen?: string
   onMove?: (fen: string, move?: { from: string; to: string; uci: string; san: string }) => void
   squareStyles?: Record<string, React.CSSProperties> // <— styles per-square (for Hint)
   orientation?: 'white' | 'black' // External orientation control
+  arrows?: Arrow[] // Programmatic arrows (e.g. engine best move)
 }
 
-export default function ChessBoard({ fen, onMove, squareStyles, orientation: externalOrientation }: ChessBoardProps) {
+export default function ChessBoard({ fen, onMove, squareStyles, orientation: externalOrientation, arrows }: ChessBoardProps) {
   const [game, setGame] = useState(new Chess())
   const [internalOrientation, setInternalOrientation] = useState<'white' | 'black'>('white')
   const orientationLocked = useRef(false)
@@ -79,6 +83,7 @@ export default function ChessBoard({ fen, onMove, squareStyles, orientation: ext
     allowDragging: true,
     onPieceDrop: onDrop,
     squareStyles: squareStyles || {},
+    arrows: arrows || [],
     boardStyle: {
       width: 'min(90vw, 640px)',
       height: 'min(90vw, 640px)',
