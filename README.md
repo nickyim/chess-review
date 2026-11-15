@@ -62,107 +62,76 @@ cd chess-review
 
 ---
 
-### 2. Quick Setup
+### 2. Prerequisites
 
-Run the quick start script to set up both backend and frontend:
+- Python 3.12+, Node.js 20+
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (runs the local Postgres)
+- A Stockfish binary (see step 4)
+- Google OAuth credentials (see step 5)
+
+### 3. Install and configure
 
 ```bash
-python quick_start.py
+make install                              # creates .venv, installs backend + frontend deps
+cp backend/.env.example backend/.env      # then fill in the Google values
+cp frontend/env.frontend frontend/.env.local
 ```
 
-This will:
-- Install dependencies for both backend and frontend
-- Create environment files from templates
-- Provide instructions for database setup
+### 4. Stockfish
 
----
+Download the binary for your platform from [stockfishchess.org/download](https://stockfishchess.org/download/),
+rename it to `stockfish`, and put it at `backend/engine/bin/stockfish`:
 
-### 3. Manual Setup
-
-#### Backend Setup (FastAPI)
-
-1. **Create Virtual Environment**
 ```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate  # On Windows: venv\Scripts\activate
+chmod +x backend/engine/bin/stockfish
+.venv/bin/python backend/test_stockfish.py   # should print "Stockfish is running!"
 ```
 
-2. **Install Dependencies**
+> The binary is **gitignored**, so every machine (and Docker image build) needs its own copy.
+> The path is fixed; it is not read from an environment variable.
+
+### 5. Google sign-in
+
+Login is Google-only for now. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials),
+create an OAuth client (type: Web application) and add this **Authorized redirect URI**:
+
+```
+http://127.0.0.1:8000/api/auth/google/callback
+```
+
+Put the client ID and secret in `backend/.env` (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`).
+
+### 6. Run it
+
 ```bash
-pip install -r requirements.txt
+make dev
 ```
 
-3. **Set up Environment**
+This starts Postgres (Docker, host port 5433), applies migrations, and runs the API at
+`http://127.0.0.1:8000` and the frontend at `http://localhost:3000`. Ctrl-C stops both.
+
+Other commands (`make help` lists them all):
+
+| Command | What it does |
+|---|---|
+| `make db-reset` | Wipe the local database and rebuild it from migrations |
+| `make db-shell` | Open `psql` on the local database |
+| `make backup` | Dump the local database to `backups/` |
+| `make test` | Run backend tests |
+| `make api` / `make web` | Start only one side |
+
+### Database
+
+Local development uses the Postgres container in `docker-compose.yml`. The schema lives in
+Alembic migrations (`backend/alembic/versions/`). After changing `backend/db/models.py`:
+
 ```bash
-# Copy the environment template
-cp env.backend .env
-# Edit .env with your database URL and other settings
+cd backend && ../.venv/bin/alembic revision --autogenerate -m "describe change"
+make migrate
 ```
 
-4. **Database Setup**
-```bash
-# Create database migrations
-alembic revision --autogenerate -m "Initial migration"
-alembic upgrade head
-```
-
-5. **Stockfish Setup (macOS Apple Silicon)**
-
-   a. Download Stockfish for Apple Silicon from:  
-      [https://stockfishchess.org/download/](https://stockfishchess.org/download/)
-
-   b. Extract and rename the binary to `stockfish`
-
-   c. Move it to:
-   ```
-   backend/engine/bin/stockfish
-   ```
-
-   d. Make it executable:
-   ```bash
-   chmod +x backend/engine/bin/stockfish
-   ```
-
-   e. Test it:
-   ```bash
-   python backend/test_stockfish.py
-   ```
-
-   You should see ✅ "Stockfish is running!"
-
-   > The binary lives at `backend/engine/bin/stockfish` and is **gitignored**, so
-   > every machine (and Docker image build) needs its own copy. The path is fixed;
-   > it is not read from an environment variable.
-
-6. **Start FastAPI**
-```bash
-uvicorn main:app --reload
-```
-
-Runs at `http://localhost:8000`
-
-#### Frontend Setup (Next.js)
-
-1. **Install Dependencies**
-```bash
-cd frontend
-npm install
-```
-
-2. **Set up Environment**
-```bash
-# Copy the environment template
-cp env.frontend .env.local
-# Edit .env.local with your settings
-```
-
-3. **Start Development Server**
-```bash
-npm run dev
-```
-
-Runs at `http://localhost:3000`
+For hosting, point `DATABASE_URL` at any managed Postgres (e.g. Neon) and run
+`alembic upgrade head` against it.
 
 ---
 
@@ -171,8 +140,10 @@ Runs at `http://localhost:3000`
 The application features a comprehensive authentication system with multiple login options:
 
 ### Authentication Methods
-- **Google OAuth 2.0**: One-click social login integration
-- **Email/Password**: Traditional account registration and login
+- **Google OAuth 2.0**: The only sign-in method for now (with `state` CSRF protection and verified-email check)
+- **Extensible providers**: Logins are stored as `(provider, subject)` identities in `auth_identities`,
+  so adding GitHub, Apple, or passwords later means adding a provider in `backend/core/oauth.py`.
+  Accounts are never linked by email alone.
 - **JWT Security**: Access tokens (12 minutes) + refresh tokens (21 days)
 
 ### Security Features
@@ -349,25 +320,16 @@ NEXT_PUBLIC_ENV=production
 NEXT_PUBLIC_GOOGLE_CLIENT_ID=your-google-client-id
 ```
 
-### Docker Production Setup
+### Database Migration
 
-1. **Build and Deploy**
 ```bash
-# Production build
-docker-compose -f docker-compose.prod.yml up -d
-
-# View logs
-docker-compose logs -f
+# Against the production DATABASE_URL
+cd backend && alembic upgrade head
 ```
 
-2. **Database Migration**
-```bash
-# Run migrations in production
-docker-compose exec backend alembic upgrade head
-```
-
-3. **SSL/HTTPS Setup**
-Configure reverse proxy (nginx/traefik) with SSL certificates for secure authentication cookies.
+### SSL/HTTPS Setup
+Configure a reverse proxy (nginx/traefik) with SSL certificates for secure authentication cookies,
+and set `COOKIE_SECURE=true`.
 
 ### Performance Optimization
 

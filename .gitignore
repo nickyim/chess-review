@@ -59,9 +59,9 @@ coverage.xml
 # Logs
 *.log
 
-# Database / alembic
-alembic.ini
-alembic/
+# Database
+# (alembic.ini and alembic/ are tracked: migrations are needed to build a fresh DB.
+#  The real DATABASE_URL comes from .env via alembic/env.py, never alembic.ini.)
 *.sqlite3
 
 # VS Code
@@ -72,3 +72,8 @@ __docker_cache__/
 
 # ─── Stockfish Binary ─────────────────────────────
 backend/engine/bin/stockfish
+# Local database dumps (make backup)
+backups/
+
+# Env templates contain only placeholders and are meant to be committed
+!.env.example
