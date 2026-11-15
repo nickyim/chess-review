@@ -1,6 +1,6 @@
 # backend/db/models.py
 
-from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Index, Boolean, JSON
+from sqlalchemy import Column, Integer, String, Text, ForeignKey, DateTime, Index, Boolean, JSON, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.sql import func
 from sqlalchemy.orm import relationship
@@ -23,6 +23,32 @@ class User(Base):
     # Relationships
     games = relationship("Game", back_populates="user", cascade="all, delete-orphan")
     device_sessions = relationship("DeviceSession", back_populates="user", cascade="all, delete-orphan")
+    identities = relationship("AuthIdentity", back_populates="user", cascade="all, delete-orphan")
+
+
+class AuthIdentity(Base):
+    """A login method linked to a user, e.g. ("google", "<google sub>").
+
+    One user can have many identities (Google now, GitHub/password later).
+    Lookups go by (provider, subject), which providers guarantee is stable,
+    unlike email addresses.
+    """
+    __tablename__ = 'auth_identities'
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    provider = Column(String(32), nullable=False)
+    subject = Column(String(255), nullable=False)
+    email = Column(String, nullable=True)  # email as reported by the provider at last login
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    last_login_at = Column(DateTime(timezone=True), nullable=True)
+
+    user = relationship("User", back_populates="identities")
+
+    __table_args__ = (
+        UniqueConstraint('provider', 'subject', name='uq_auth_identities_provider_subject'),
+        Index('idx_auth_identities_user_id', 'user_id'),
+    )
 
 
 class DeviceSession(Base):

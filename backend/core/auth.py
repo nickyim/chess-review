@@ -2,7 +2,7 @@ import jwt
 import uuid
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, Tuple
 from fastapi import HTTPException, Depends, Request, Response
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -48,11 +48,11 @@ def get_jwt_verification_key() -> str:
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
     """Create a JWT access token"""
     to_encode = data.copy()
-    expire = datetime.utcnow() + (expires_delta or timedelta(minutes=settings.JWT_ACCESS_TTL_MINUTES))
+    expire = datetime.now(timezone.utc) + (expires_delta or timedelta(minutes=settings.JWT_ACCESS_TTL_MINUTES))
     
     to_encode.update({
         "exp": expire,
-        "iat": datetime.utcnow(),
+        "iat": datetime.now(timezone.utc),
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
         "alg": get_jwt_algorithm(),
@@ -63,14 +63,14 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 def create_refresh_token(session_id: str, family_id: str) -> str:
     """Create a refresh token"""
-    expire = datetime.utcnow() + timedelta(days=settings.JWT_REFRESH_TTL_DAYS)
+    expire = datetime.now(timezone.utc) + timedelta(days=settings.JWT_REFRESH_TTL_DAYS)
     
     payload = {
         "sub": session_id,
         "family": family_id,
         "type": "refresh",
         "exp": expire,
-        "iat": datetime.utcnow(),
+        "iat": datetime.now(timezone.utc),
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
         "alg": get_jwt_algorithm(),
@@ -135,7 +135,7 @@ def create_device_session(
     refresh_token_hash = hashlib.sha256(refresh_token.encode()).hexdigest()
     
     # Calculate expiration
-    expires_at = datetime.utcnow() + timedelta(days=settings.JWT_REFRESH_TTL_DAYS)
+    expires_at = datetime.now(timezone.utc) + timedelta(days=settings.JWT_REFRESH_TTL_DAYS)
     
     # Create device session
     device_session = DeviceSession(
@@ -173,7 +173,7 @@ def validate_refresh_token(db: Session, refresh_token: str) -> Optional[DeviceSe
         device_session = db.query(DeviceSession).filter(
             DeviceSession.session_id == session_id,
             DeviceSession.is_active == True,
-            DeviceSession.expires_at > datetime.utcnow()
+            DeviceSession.expires_at > datetime.now(timezone.utc)
         ).first()
         
         if not device_session:
@@ -208,7 +208,7 @@ def rotate_refresh_token(db: Session, device_session: DeviceSession) -> Tuple[st
     
     if old_family:
         old_family.is_revoked = True
-        old_family.revoked_at = datetime.utcnow()
+        old_family.revoked_at = datetime.now(timezone.utc)
     
     # Create new family and token
     new_family_id = str(uuid.uuid4())
@@ -217,7 +217,7 @@ def rotate_refresh_token(db: Session, device_session: DeviceSession) -> Tuple[st
     
     # Update device session
     device_session.refresh_token_hash = new_refresh_token_hash
-    device_session.last_used_at = datetime.utcnow()
+    device_session.last_used_at = datetime.now(timezone.utc)
     
     # Create new token family
     new_token_family = RefreshTokenFamily(
@@ -246,7 +246,7 @@ def revoke_device_session(db: Session, session_id: str) -> bool:
         
         for family in token_families:
             family.is_revoked = True
-            family.revoked_at = datetime.utcnow()
+            family.revoked_at = datetime.now(timezone.utc)
         
         db.commit()
         return True

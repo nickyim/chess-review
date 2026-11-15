@@ -73,28 +73,6 @@ const apiRequest = async (endpoint: string, options: RequestInit = {}) => {
 }
 
 // Async thunks
-export const login = createAsyncThunk(
-  'auth/login',
-  async (credentials: { email: string; password?: string; rememberMe?: boolean }) => {
-    const response = await apiRequest('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify(credentials),
-    })
-    return response
-  }
-)
-
-export const register = createAsyncThunk(
-  'auth/register',
-  async (userData: { email: string; name: string; password?: string }) => {
-    const response = await apiRequest('/auth/register', {
-      method: 'POST',
-      body: JSON.stringify(userData),
-    })
-    return response
-  }
-)
-
 export const refreshToken = createAsyncThunk(
   'auth/refreshToken',
   async (_, { rejectWithValue }) => {
@@ -229,54 +207,6 @@ const authSlice = createSlice({
     },
   },
   extraReducers: (builder) => {
-    // Login
-    builder
-      .addCase(login.pending, (state) => {
-        state.status = 'refreshing'
-        state.error = null
-      })
-      .addCase(login.fulfilled, (state, action) => {
-        state.status = 'authenticated'
-        state.user = action.payload.user
-        state.accessToken = action.payload.access_token
-        state.refreshAttempts = 0
-        state.error = null
-        const exp = getTokenExpiry(action.payload.access_token)
-        state.accessTokenMeta = { exp, willRefreshAt: exp - (REFRESH_PROACTIVE_SECONDS * 1000) }
-        authChannel?.postMessage({
-          type: 'LOGIN_SUCCESS',
-          payload: { user: action.payload.user, accessToken: action.payload.access_token },
-        })
-      })
-      .addCase(login.rejected, (state, action) => {
-        state.status = 'anonymous'
-        state.error = action.error.message || 'Login failed'
-      })
-
-    // Register
-    builder
-      .addCase(register.pending, (state) => {
-        state.status = 'refreshing'
-        state.error = null
-      })
-      .addCase(register.fulfilled, (state, action) => {
-        state.status = 'authenticated'
-        state.user = action.payload.user
-        state.accessToken = action.payload.access_token
-        state.refreshAttempts = 0
-        state.error = null
-        const exp = getTokenExpiry(action.payload.access_token)
-        state.accessTokenMeta = { exp, willRefreshAt: exp - (REFRESH_PROACTIVE_SECONDS * 1000) }
-        authChannel?.postMessage({
-          type: 'LOGIN_SUCCESS',
-          payload: { user: action.payload.user, accessToken: action.payload.access_token },
-        })
-      })
-      .addCase(register.rejected, (state, action) => {
-        state.status = 'anonymous'
-        state.error = action.error.message || 'Registration failed'
-      })
-
     // Refresh token
     builder
       .addCase(refreshToken.pending, (state) => {

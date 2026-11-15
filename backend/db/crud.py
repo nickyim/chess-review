@@ -1,8 +1,8 @@
 from sqlalchemy.orm import Session
-from .models import User, Game, Analysis, DeviceSession, RefreshTokenFamily
+from .models import User, Game, Analysis, DeviceSession, RefreshTokenFamily, AuthIdentity
 from typing import Optional, List
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 # ----------------------
 # User CRUD
@@ -28,11 +28,45 @@ def create_user(db: Session, email: str, name: str, roles: List[str] = None, ten
     db.refresh(user)
     return user
 
+class IdentityConflictError(Exception):
+    """The email already belongs to a user who signs in with a different method."""
+
+
+def get_or_create_user_for_identity(
+    db: Session, provider: str, subject: str, email: str, name: Optional[str]
+) -> User:
+    """Find the user linked to (provider, subject), creating user + identity on first login.
+
+    Never links by email: if another user already owns this email, raise instead of
+    silently attaching this login to their account.
+    """
+    identity = db.query(AuthIdentity).filter(
+        AuthIdentity.provider == provider, AuthIdentity.subject == subject
+    ).first()
+    now = datetime.now(timezone.utc)
+
+    if identity:
+        identity.email = email
+        identity.last_login_at = now
+        db.commit()
+        return identity.user
+
+    if get_user_by_email(db, email):
+        raise IdentityConflictError(email)
+
+    user = User(email=email, name=name or email.split("@")[0], roles=[])
+    user.identities.append(AuthIdentity(provider=provider, subject=subject, email=email, last_login_at=now))
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
 def update_user_last_login(db: Session, user_id: int):
     """Update user's last login timestamp"""
     user = get_user_by_id(db, user_id)
     if user:
-        user.last_login_at = datetime.utcnow()
+        user.last_login_at = datetime.now(timezone.utc)
         db.commit()
 
 def get_user_device_sessions(db: Session, user_id: int):
@@ -60,13 +94,13 @@ def update_device_session_activity(db: Session, session_id: str):
     """Update device session last used timestamp"""
     session = get_device_session_by_id(db, session_id)
     if session:
-        session.last_used_at = datetime.utcnow()
+        session.last_used_at = datetime.now(timezone.utc)
         db.commit()
 
 def cleanup_expired_sessions(db: Session):
     """Clean up expired device sessions"""
     expired_sessions = db.query(DeviceSession).filter(
-        DeviceSession.expires_at < datetime.utcnow(),
+        DeviceSession.expires_at < datetime.now(timezone.utc),
         DeviceSession.is_active == True
     ).all()
     
@@ -88,7 +122,7 @@ def revoke_token_family(db: Session, family_id: str):
     family = get_token_family_by_id(db, family_id)
     if family:
         family.is_revoked = True
-        family.revoked_at = datetime.utcnow()
+        family.revoked_at = datetime.now(timezone.utc)
         db.commit()
         return True
     return False
