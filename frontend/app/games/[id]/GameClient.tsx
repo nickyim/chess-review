@@ -152,6 +152,7 @@ export default function GameClient({ game }: { game: PublicGame }) {
         hint: !!bestMoveUci  // Hint available if we have engine analysis
       }}
       bestMoveUci={bestMoveUci}
+      playerElo={(analysisData as any)?.player_elo || 1500}
     />
   )
 }

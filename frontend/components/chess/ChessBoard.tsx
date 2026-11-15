@@ -12,7 +12,7 @@ const Chessboard = dynamic(
 
 interface ChessBoardProps {
   fen?: string
-  onMove?: (fen: string) => void
+  onMove?: (fen: string, move?: { from: string; to: string; uci: string; san: string }) => void
   squareStyles?: Record<string, React.CSSProperties> // <— styles per-square (for Hint)
   orientation?: 'white' | 'black' // External orientation control
 }
@@ -58,7 +58,16 @@ export default function ChessBoard({ fen, onMove, squareStyles, orientation: ext
     const mv = g.move({ from: sourceSquare, to: targetSquare, promotion: 'q' })
     if (!mv) return false
     setGame(g)
-    onMove?.(g.fen())
+    
+    // Create move info object
+    const moveInfo = {
+      from: sourceSquare,
+      to: targetSquare,
+      uci: `${sourceSquare}${targetSquare}${mv.promotion || ''}`,
+      san: mv.san
+    }
+    
+    onMove?.(g.fen(), moveInfo)
     return true
   }
 

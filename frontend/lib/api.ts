@@ -59,7 +59,10 @@ class ApiClient {
     
     // Handle other errors
     const errorData = await response.json().catch(() => ({ detail: 'Request failed' }))
-    throw new ApiError(response.status, errorData.detail || 'Request failed')
+    throw new ApiError(
+      response.status,
+      friendlyErrorMessage(response.status, errorData.detail, response.headers.get('retry-after'))
+    )
   }
 
   private async handleUnauthorized(endpoint: string, options: ApiRequestOptions): Promise<any> {
@@ -135,6 +138,24 @@ class ApiClient {
   }
 }
 
+// Turn rate-limit / busy-engine responses into messages a user can act on
+export function friendlyErrorMessage(
+  status: number,
+  detail?: unknown,
+  retryAfter?: string | null
+): string {
+  if (status === 429) {
+    const seconds = retryAfter ? parseInt(retryAfter, 10) : NaN
+    return Number.isFinite(seconds)
+      ? `You're analyzing too quickly. Please wait ${seconds}s and try again.`
+      : "You're analyzing too quickly. Please wait a moment and try again."
+  }
+  if (status === 503) {
+    return 'The analysis engines are busy right now. Please try again in a few seconds.'
+  }
+  return typeof detail === 'string' && detail ? detail : 'Request failed'
+}
+
 // Custom error class
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -173,6 +194,7 @@ export const gamesApi = {
   getGame: (id: string) => api.get(`/games/${id}`),
   createGame: (gameData: any) => api.post('/games', gameData),
   createComprehensiveAnalysis: (gameData: { pgn: string; player_elo?: number }) => api.post('/games/analyze/comprehensive', gameData),
+  analyzeSingleMove: (moveData: { fen: string; move: string; player_elo?: number }) => api.post('/games/analyze/move', moveData),
   updateGame: (id: string, gameData: any) => api.put(`/games/${id}`, gameData),
   deleteGame: (id: string) => api.delete(`/games/${id}`),
 }

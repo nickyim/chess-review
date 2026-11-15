@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react'
 import { useSelector } from 'react-redux'
 import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
+import { friendlyErrorMessage } from '@/lib/api'
 
 interface GameInputProps {
   onGameSubmitted?: (gameId: number) => void
@@ -220,7 +221,9 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
 
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({ detail: 'Failed to submit game' }))
-        throw new Error(errorData.detail || 'Failed to submit game')
+        throw new Error(
+          friendlyErrorMessage(response.status, errorData.detail, response.headers.get('retry-after'))
+        )
       }
 
       const data = await response.json()
