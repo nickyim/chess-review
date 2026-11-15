@@ -17,11 +17,15 @@ from core.auth import (
     hash_password, verify_password
 )
 from core.config import settings
+from core.rate_limit import per_ip_limit
 
 # Setup logging
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+login_limit = per_ip_limit(settings.RATE_LIMIT_LOGIN_PER_MIN)
+refresh_limit = per_ip_limit(settings.RATE_LIMIT_REFRESH_PER_MIN)
 
 # ----------------------
 # Request/Response Models
@@ -69,7 +73,7 @@ class UserProfileResponse(BaseModel):
 # ----------------------
 # Auth Endpoints
 # ----------------------
-@router.post("/login", response_model=TokenResponse, status_code=status.HTTP_200_OK)
+@router.post("/login", response_model=TokenResponse, status_code=status.HTTP_200_OK, dependencies=[Depends(login_limit)])
 async def login(
     request: LoginRequest,
     req: Request,
@@ -220,7 +224,7 @@ async def google_oauth_callback(request: Request, response: Response, db: Sessio
     frontend_url = f"{settings.FRONTEND_REDIRECT_URL}?access_token={access_token}"
     return RedirectResponse(frontend_url)
     
-@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(login_limit)])
 async def register(
     request: RegisterRequest,
     req: Request,
@@ -287,7 +291,7 @@ async def register(
         logger.error(f"Registration failed for {request.email}: {str(e)}")
         raise HTTPException(status_code=400, detail="Registration failed")
 
-@router.post("/refresh", response_model=TokenResponse)
+@router.post("/refresh", response_model=TokenResponse, dependencies=[Depends(refresh_limit)])
 async def refresh_token(
     req: Request,
     response: Response,

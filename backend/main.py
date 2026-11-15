@@ -6,6 +6,7 @@ from api.routes import router
 from core.config import settings
 import logging
 import time
+from contextlib import asynccontextmanager
 
 # Configure logging
 logging.basicConfig(
@@ -15,11 +16,37 @@ logging.basicConfig(
 
 logger = logging.getLogger(__name__)
 
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    # Clean up resources on app shutdown
+    logger.info("Shutting down Chess Review API...")
+
+    # Clean up progress tracker sessions
+    try:
+        from core.progress import progress_tracker
+        progress_tracker.cleanup_all_sessions()
+        logger.info("Progress tracker cleaned up successfully")
+    except Exception as e:
+        logger.error(f"Error cleaning up progress tracker: {e}")
+
+    # Stop pooled Stockfish processes
+    try:
+        from engine.stockfish_runner import engine_pool
+        engine_pool.close()
+        logger.info("Stockfish engine pool closed")
+    except Exception as e:
+        logger.error(f"Error closing Stockfish engine pool: {e}")
+
+    logger.info("Shutdown complete")
+
+
 app = FastAPI(
     title="Chess Review API", 
     version="1.0.0",
     docs_url="/docs" if settings.is_development else None,
-    redoc_url="/redoc" if settings.is_development else None
+    redoc_url="/redoc" if settings.is_development else None,
+    lifespan=lifespan,
 )
 
 # Security middleware
@@ -37,16 +64,18 @@ async def add_security_headers(request: Request, call_next):
     if settings.is_production:
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     
-    # CSP (Content Security Policy)
-    csp_policy = (
-        "default-src 'self'; "
-        "script-src 'self' 'unsafe-inline' 'unsafe-eval'; "
-        "style-src 'self' 'unsafe-inline'; "
-        "img-src 'self' data: https:; "
-        "font-src 'self'; "
-        "connect-src 'self'; "
-        "frame-ancestors 'none';"
-    )
+    # CSP: this API only serves JSON, so lock everything down. The dev-only
+    # Swagger/ReDoc pages load scripts/styles from a CDN, so relax for those.
+    if settings.is_development and request.url.path in ("/docs", "/redoc", "/docs/oauth2-redirect"):
+        csp_policy = (
+            "default-src 'self'; "
+            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+            "img-src 'self' data: https://fastapi.tiangolo.com; "
+            "frame-ancestors 'none'"
+        )
+    else:
+        csp_policy = "default-src 'none'; frame-ancestors 'none'"
     response.headers["Content-Security-Policy"] = csp_policy
     
     return response
@@ -81,15 +110,15 @@ app.add_middleware(
     allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-    expose_headers=["*"]
+    allow_headers=["Authorization", "Content-Type", "X-CSRF-Token", "Accept"],
+    expose_headers=["Retry-After"]
 )
 
 # Trusted host middleware (in production)
 if settings.is_production:
     app.add_middleware(
         TrustedHostMiddleware,
-        allowed_hosts=["*"]  # Configure with actual domains in production
+        allowed_hosts=settings.allowed_hosts  # set ALLOWED_HOSTS in production
     )
 
 # Include all routes
@@ -129,18 +158,3 @@ async def internal_error_handler(request: Request, exc):
         status_code=500,
         content={"detail": "Internal server error"}
     )
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Clean up resources on app shutdown"""
-    logger.info("Shutting down Chess Review API...")
-    
-    # Clean up progress tracker sessions
-    try:
-        from core.progress import progress_tracker
-        progress_tracker.cleanup_all_sessions()
-        logger.info("Progress tracker cleaned up successfully")
-    except Exception as e:
-        logger.error(f"Error cleaning up progress tracker: {e}")
-        
-    logger.info("Shutdown complete")

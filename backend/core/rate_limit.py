@@ -10,7 +10,7 @@ import time
 from collections import defaultdict, deque
 from typing import Callable, Deque, Dict
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 
 from core.auth import get_current_user
 
@@ -54,5 +54,22 @@ def per_user_limit(limit: int, window_seconds: float = 60.0) -> Callable:
                 headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
             )
         return current_user
+
+    return dependency
+
+
+def per_ip_limit(limit: int, window_seconds: float = 60.0) -> Callable:
+    """FastAPI dependency for unauthenticated routes (login/register/refresh)."""
+    limiter = SlidingWindowLimiter(limit, window_seconds)
+
+    def dependency(request: Request) -> None:
+        ip = request.client.host if request.client else "unknown"
+        retry_after = limiter.hit(ip)
+        if retry_after:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many attempts, please wait and try again",
+                headers={"Retry-After": str(max(1, int(retry_after + 0.999)))},
+            )
 
     return dependency

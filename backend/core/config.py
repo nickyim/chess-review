@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     # CORS Settings
     CORS_ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://127.0.0.1:8000"
     
+    # Hosts the API accepts in production (comma-separated Host header values)
+    ALLOWED_HOSTS: str = "localhost,127.0.0.1"
+
     # Security
     CSRF_SECRET: str = "dev-csrf-secret-change-in-production"
     RATE_LIMIT_LOGIN_PER_MIN: int = 5
@@ -76,6 +79,10 @@ class Settings(BaseSettings):
     def cors_origins(self) -> List[str]:
         return [origin.strip() for origin in self.CORS_ALLOWED_ORIGINS.split(",")]
     
+    @property
+    def allowed_hosts(self) -> List[str]:
+        return [h.strip() for h in self.ALLOWED_HOSTS.split(",") if h.strip()]
+
     @property
     def use_rs256(self) -> bool:
         return bool(self.JWT_PRIVATE_KEY_PEM and self.JWT_PUBLIC_KEY_PEM)
