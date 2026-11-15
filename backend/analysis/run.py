@@ -2,7 +2,7 @@ import chess
 import chess.pgn
 import io
 from tqdm import tqdm
-from engine.stockfish_runner import run_stockfish_analysis
+from engine.stockfish_runner import run_stockfish_analysis, EngineUnavailableError
 from analysis.classifier import classify_move, MoveClassification
 from core.progress import progress_tracker, TQDMProgressCapture
 from typing import List, Dict, Any, Optional
@@ -263,6 +263,8 @@ def analyze_board(board: chess.Board) -> dict:
     """Runs Stockfish analysis on the given board."""
     try:
         engine_result = run_stockfish_analysis(board.fen())
+    except (FileNotFoundError, EngineUnavailableError):
+        raise
     except Exception as e:
         raise RuntimeError(f"Stockfish analysis failed: {str(e)}")
 
@@ -478,6 +480,10 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
                     if len(evaluation_history) > 4:
                         evaluation_history.pop(0)
                     
+                except (FileNotFoundError, EngineUnavailableError):
+                    # Engine-level failure: every remaining position would fail too,
+                    # so abort instead of saving a game full of empty analyses.
+                    raise
                 except Exception as e:
                     # If analysis fails for one position, still include it without analysis
                     analyzed_position = {
@@ -527,6 +533,8 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
             "classification_stats": classification_stats
         }
         
+    except (FileNotFoundError, EngineUnavailableError):
+        raise
     except Exception as e:
         raise RuntimeError(f"Comprehensive PGN analysis failed: {str(e)}")
 

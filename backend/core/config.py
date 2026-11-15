@@ -1,6 +1,7 @@
 import os
 import secrets
 from typing import List
+from pydantic import model_validator
 from pydantic_settings import BaseSettings
 
 
@@ -48,6 +49,15 @@ class Settings(BaseSettings):
     # Bot protection (optional)
     BOT_PROTECTION_SITEKEY: str = ""
 
+    # Chess engine
+    STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes
+    STOCKFISH_DEPTH: int = 15
+    STOCKFISH_ACQUIRE_TIMEOUT_SECONDS: float = 30.0
+
+    # Analysis rate limits (per user)
+    RATE_LIMIT_MOVE_ANALYSIS_PER_MIN: int = 30
+    RATE_LIMIT_GAME_ANALYSIS_PER_MIN: int = 5
+
     # Google OAuth
     GOOGLE_CLIENT_ID: str
     GOOGLE_CLIENT_SECRET: str
@@ -70,8 +80,34 @@ class Settings(BaseSettings):
     def use_rs256(self) -> bool:
         return bool(self.JWT_PRIVATE_KEY_PEM and self.JWT_PUBLIC_KEY_PEM)
     
+    @model_validator(mode="after")
+    def _refuse_dev_secrets_in_production(self) -> "Settings":
+        if not self.is_production:
+            return self
+        insecure = [
+            name for name in ("SECRET_KEY", "CSRF_SECRET")
+            if getattr(self, name) in _DEV_SECRET_DEFAULTS
+        ]
+        if not self.use_rs256 and self.JWT_SIGNING_KEY in _DEV_SECRET_DEFAULTS:
+            insecure.append("JWT_SIGNING_KEY")
+        if insecure:
+            raise ValueError(
+                "Refusing to start in production with development default secrets: "
+                + ", ".join(insecure)
+            )
+        if not self.COOKIE_SECURE:
+            raise ValueError("COOKIE_SECURE must be true in production")
+        return self
+
     class Config:
         env_file = ".env"
+
+
+_DEV_SECRET_DEFAULTS = {
+    "",
+    "dev-secret-key-change-in-production",
+    "dev-csrf-secret-change-in-production",
+}
 
 
 settings = Settings()
