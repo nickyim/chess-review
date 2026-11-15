@@ -129,7 +129,7 @@ function getClassificationSymbol(label: string): string {
     case 'best':
       return '★'
     case 'excellent':
-      return '✓'
+      return '👍'
     case 'good':
       return '✓'
     case 'book':
