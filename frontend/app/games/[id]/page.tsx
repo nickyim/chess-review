@@ -5,6 +5,7 @@ import { useParams } from 'next/navigation'
 import { useSelector } from 'react-redux'
 import { selectAccessToken } from '@/lib/slices/authSlice'
 import GameClient from './GameClient'
+import AnalysisStatusBanner, { GameJobStatus } from '@/components/AnalysisStatusBanner'
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL
 
@@ -15,6 +16,9 @@ interface Game {
   url?: string
   created_at: string
   analyses?: any[]
+  relabelled?: boolean
+  outdated_format?: boolean
+  job?: GameJobStatus | null
 }
 
 // Helper function to extract game title from PGN
@@ -52,6 +56,8 @@ export default function GamePage() {
   const [game, setGame] = useState<Game | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Bumped to reload the game after a (re-)analysis finishes.
+  const [reloadKey, setReloadKey] = useState(0)
 
   useEffect(() => {
     const fetchGame = async () => {
@@ -83,7 +89,7 @@ export default function GamePage() {
     }
 
     fetchGame()
-  }, [gameId, accessToken])
+  }, [gameId, accessToken, reloadKey])
 
   if (loading) {
     return (
@@ -140,6 +146,16 @@ export default function GamePage() {
           </a>
         )}
       </div>
+
+      <AnalysisStatusBanner
+        key={`${game.id}-${reloadKey}`}
+        gameId={game.id}
+        accessToken={accessToken}
+        relabelled={game.relabelled}
+        outdatedFormat={game.outdated_format}
+        job={game.job}
+        onAnalysisDone={() => setReloadKey((k) => k + 1)}
+      />
 
       <GameClient game={game} />
     </div>

@@ -27,8 +27,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-login_limit = per_ip_limit(settings.RATE_LIMIT_LOGIN_PER_MIN)
-refresh_limit = per_ip_limit(settings.RATE_LIMIT_REFRESH_PER_MIN)
+login_limit = per_ip_limit(settings.RATE_LIMIT_LOGIN_PER_MIN, bucket="login")
+refresh_limit = per_ip_limit(settings.RATE_LIMIT_REFRESH_PER_MIN, bucket="refresh")
 
 # ----------------------
 # Request/Response Models

@@ -135,28 +135,46 @@ def _terminal_eval(board: chess.Board) -> Optional[Dict[str, Any]]:
     return None
 
 
-def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) -> Dict[str, Any]:
-    """Evaluate a position and return the engine's top `multipv` moves.
+def engine_limit(depth: Optional[int] = None) -> chess.engine.Limit:
+    """Search limit for every analysis: a node budget (STOCKFISH_NODES > 0,
+    predictable cost per position, as Lichess fishnet and Chess.com do), else
+    a fixed depth (STOCKFISH_DEPTH). An explicit `depth` argument wins."""
+    if depth:
+        return chess.engine.Limit(depth=depth)
+    if settings.STOCKFISH_NODES > 0:
+        return chess.engine.Limit(nodes=settings.STOCKFISH_NODES)
+    return chess.engine.Limit(depth=settings.STOCKFISH_DEPTH)
 
-    Returns {"best_move", "evaluation", "lines": [{"move", "evaluation"}, ...]}.
-    `evaluation` is the score of the best line (the position's value with best
-    play). Blocking: call from a worker thread, not the event loop.
+
+def engine_limit_description() -> Dict[str, int]:
+    """The active search limit, recorded with stored engine data."""
+    if settings.STOCKFISH_NODES > 0:
+        return {"nodes": settings.STOCKFISH_NODES}
+    return {"depth": settings.STOCKFISH_DEPTH}
+
+
+def analyze_with_engine(
+    engine: chess.engine.SimpleEngine,
+    fen: str,
+    multipv: int = 1,
+    depth: Optional[int] = None,
+    game: Any = None,
+) -> Dict[str, Any]:
+    """Evaluate a position on a specific engine (the caller holds it).
+
+    `game` identifies the game being analyzed: python-chess clears the engine's
+    hash (ucinewgame) only when it changes, so positions of the same game
+    analyzed on one engine share hash entries.
+
+    Returns {"best_move", "evaluation", "lines": [{"move", "evaluation"}, ...],
+    "depth", "seldepth", "nodes"}; `evaluation` is the best line's score.
     """
     board = chess.Board(fen)
     terminal = _terminal_eval(board)
     if terminal is not None:
         return {"best_move": None, "evaluation": terminal, "lines": []}
 
-    limit = chess.engine.Limit(depth=depth or settings.STOCKFISH_DEPTH)
-    try:
-        with engine_pool.engine() as engine:
-            infos = engine.analyse(board, limit, multipv=multipv)
-    except (FileNotFoundError, EngineUnavailableError):
-        raise
-    except Exception as e:
-        logger.exception("Stockfish analysis failed for FEN %s", fen)
-        raise RuntimeError(f"Failed to run analysis: {e}") from e
-
+    infos = engine.analyse(board, engine_limit(depth), multipv=multipv, game=game)
     if isinstance(infos, dict):  # multipv=1 may return a single dict
         infos = [infos]
     lines: List[Dict[str, Any]] = []
@@ -168,7 +186,32 @@ def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) ->
 
     if not lines:
         raise RuntimeError("Engine returned no principal variation")
-    return {"best_move": lines[0]["move"], "evaluation": lines[0]["evaluation"], "lines": lines}
+    top = infos[0]
+    return {
+        "best_move": lines[0]["move"],
+        "evaluation": lines[0]["evaluation"],
+        "lines": lines,
+        "depth": top.get("depth"),
+        "seldepth": top.get("seldepth"),
+        "nodes": top.get("nodes"),
+    }
+
+
+def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) -> Dict[str, Any]:
+    """Evaluate a position on any free pooled engine. Blocking: call from a
+    worker thread, not the event loop. See analyze_with_engine for the result."""
+    board = chess.Board(fen)
+    terminal = _terminal_eval(board)
+    if terminal is not None:
+        return {"best_move": None, "evaluation": terminal, "lines": []}
+    try:
+        with engine_pool.engine() as engine:
+            return analyze_with_engine(engine, fen, multipv, depth)
+    except (FileNotFoundError, EngineUnavailableError):
+        raise
+    except Exception as e:
+        logger.exception("Stockfish analysis failed for FEN %s", fen)
+        raise RuntimeError(f"Failed to run analysis: {e}") from e
 
 
 def run_stockfish_analysis(fen: str) -> Dict[str, Any]:

@@ -6,7 +6,7 @@ ALEMBIC := $(abspath $(VENV))/bin/alembic
 UVICORN := $(abspath $(VENV))/bin/uvicorn
 
 .DEFAULT_GOAL := help
-.PHONY: help install db db-wait migrate db-reset db-shell dev api web test backup
+.PHONY: help install db db-wait migrate db-reset db-shell dev api worker web test backup
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-10s %s\n", $$1, $$2}'
@@ -34,14 +34,18 @@ db-reset: ## Wipe the local database and rebuild it from migrations
 db-shell: db ## Open psql on the local database
 	docker compose exec db psql -U chess -d chess_review
 
-dev: migrate ## Start database, API (:8000) and frontend (:3000); Ctrl-C stops both
+dev: migrate ## Start database, API (:8000), analysis worker and frontend (:3000); Ctrl-C stops all
 	@trap 'kill 0' INT TERM; \
 	(cd backend && $(UVICORN) main:app --reload --host 127.0.0.1 --port 8000) & \
+	(cd backend && $(PY) -m worker) & \
 	(cd frontend && npm run dev) & \
 	wait
 
 api: migrate ## Start only the API
 	cd backend && $(UVICORN) main:app --reload --host 127.0.0.1 --port 8000
+
+worker: migrate ## Start only an analysis worker (run several for more throughput)
+	cd backend && $(PY) -m worker
 
 web: ## Start only the frontend
 	cd frontend && npm run dev

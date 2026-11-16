@@ -4,6 +4,7 @@ import React, { useState, useRef, useEffect } from 'react'
 import { useSelector } from 'react-redux'
 import { selectUser, selectAccessToken } from '@/lib/slices/authSlice'
 import { friendlyErrorMessage } from '@/lib/api'
+import { progressDescription, requeueAnalysis, streamJobProgress } from '@/lib/analysisJobs'
 
 interface GameInputProps {
   onGameSubmitted?: (gameId: number) => void
@@ -26,17 +27,17 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
   } | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
-  const eventSourceRef = useRef<EventSource | null>(null)
+  // Game whose analysis failed, so the error banner can offer Retry.
+  const [failedGameId, setFailedGameId] = useState<number | null>(null)
+  const closeStreamRef = useRef<(() => void) | null>(null)
   const user = useSelector(selectUser)
   const accessToken = useSelector(selectAccessToken)
 
   // Cleanup effect
   useEffect(() => {
     return () => {
-      // Close EventSource connection on component unmount
-      if (eventSourceRef.current) {
-        eventSourceRef.current.close()
-      }
+      // Close the progress stream on unmount
+      closeStreamRef.current?.()
     }
   }, [])
 
@@ -47,76 +48,75 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
     }
   }, [isSubmitting, onSubmittingStateChange])
 
-  // Function to stream progress updates for PGN analysis
+  // Stream a queued analysis's progress until it's done or fails
   const streamProgressUpdates = (sessionId: string, gameId: number) => {
-    // Close existing connection if any
-    if (eventSourceRef.current) {
-      eventSourceRef.current.close()
-    }
+    closeStreamRef.current?.()
+    let queuedSince: number | null = null
+    let finished = false
 
-    const eventSource = new EventSource(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/progress/${sessionId}`
-    )
-    eventSourceRef.current = eventSource
-
-    eventSource.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-        
-        if (data.error) {
-          setError(`Progress tracking error: ${data.error}`)
-          eventSource.close()
-          setIsSubmitting(false)
-          return
-        }
-
-        // Update progress
-        setAnalysisProgress({
-          current: data.current || 0,
-          total: data.total || 1,
-          percentage: data.percentage || 0,
-          description: data.description || 'Processing...'
-        })
-
-        // Check if completed
-        if (data.completed) {
-          eventSource.close()
-          setAnalysisProgress(null)
-          setIsSubmitting(false)
-          setSuccess('Game analyzed successfully!')
-          
-          // Refresh game history
-          if (onProgressUpdate) {
-            onProgressUpdate()
-          }
-          
-          // Call completion callback
-          if (onGameSubmitted) {
-            onGameSubmitted(gameId)
-          }
-        }
-      } catch (err) {
-        console.error('Error parsing progress data:', err)
-      }
-    }
-
-    eventSource.onerror = (event) => {
-      console.error('EventSource error:', event)
-      eventSource.close()
+    const finish = () => {
+      finished = true
+      clearTimeout(timeout)
       setAnalysisProgress(null)
       setIsSubmitting(false)
-      setError('Progress streaming connection lost. Please check your game history for results.')
     }
 
-    // Timeout after 5 minutes
-    setTimeout(() => {
-      if (eventSource.readyState !== EventSource.CLOSED) {
-        eventSource.close()
-        setAnalysisProgress(null)
-        setIsSubmitting(false)
-        setError('Analysis took longer than expected - please check your game history')
+    closeStreamRef.current = streamJobProgress(sessionId, {
+      onProgress: (event) => {
+        if (event.status === 'queued') {
+          queuedSince = queuedSince ?? Date.now()
+        } else {
+          queuedSince = null
+        }
+        setAnalysisProgress({
+          current: event.current || 0,
+          total: event.total || 1,
+          percentage: event.percentage || 0,
+          description: progressDescription(event, queuedSince),
+        })
+      },
+      onDone: () => {
+        finish()
+        setSuccess('Game analyzed successfully!')
+        onProgressUpdate?.()
+        onGameSubmitted?.(gameId)
+      },
+      onFailed: (message) => {
+        finish()
+        setFailedGameId(gameId)
+        setError(`Analysis failed: ${message}`)
+        onProgressUpdate?.()
+      },
+      onStreamError: (message) => {
+        finish()
+        setError(message)
+      },
+    })
+
+    // Stop waiting after 10 minutes (queue wait + up to 3 attempts)
+    const timeout = setTimeout(() => {
+      if (!finished) {
+        closeStreamRef.current?.()
+        finish()
+        setError('Analysis is taking longer than expected - please check your game history')
       }
-    }, 300000) // 5 minutes
+    }, 600000)
+  }
+
+  const retryFailedAnalysis = async () => {
+    if (!failedGameId || !accessToken) return
+    const gameId = failedGameId
+    setError(null)
+    setFailedGameId(null)
+    setIsSubmitting(true)
+    try {
+      const sessionId = await requeueAnalysis(gameId, accessToken)
+      streamProgressUpdates(sessionId, gameId)
+    } catch (err) {
+      setIsSubmitting(false)
+      setFailedGameId(gameId)
+      setError(err instanceof Error ? err.message : 'Could not restart the analysis')
+    }
   }
 
   // Function to poll analysis completion for PGN games (fallback)
@@ -203,6 +203,7 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
 
     setIsSubmitting(true)
     setError(null)
+    setFailedGameId(null)
     setSuccess(null)
     setAnalysisProgress(null)
 
@@ -283,8 +284,17 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
       <h2 className="text-xl font-semibold mb-4">Submit Game for Analysis</h2>
       
       {error && (
-        <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4">
-          {error}
+        <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded mb-4 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          {failedGameId && (
+            <button
+              type="button"
+              onClick={retryFailedAnalysis}
+              className="shrink-0 px-3 py-1 text-sm font-medium text-white bg-red-600 hover:bg-red-700 rounded"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
       

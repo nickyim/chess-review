@@ -2,7 +2,7 @@
 Classifier checks against Chess.com's verdicts for a real game
 (kinleymack vs nick4088, 2026-11-14, moves 19-25).
 
-Engine-backed tests run Stockfish at the configured depth (20) and are skipped
+Engine-backed tests run Stockfish with the configured search limit (STOCKFISH_NODES, else depth) and are skipped
 when the binary isn't installed (CI has no engine). The pure helper tests at
 the bottom run everywhere.
 """
@@ -107,8 +107,10 @@ def test_rxf7_is_brilliant(engine_pool_cleanup):
 
 @needs_engine
 @pytest.mark.xfail(strict=False, reason=(
-    "Chess.com: Mistake. At depth 20 Stockfish doesn't yet see the forced mate after "
-    "Qxf7 (it appears around depth 24), and -8 vs -11 barely moves expected points."
+    "Chess.com: Mistake. Search-limit and hash dependent: analysed in isolation at 1M "
+    "nodes it is a Mistake, but at depth 20 (and in some full-game runs at 1M nodes) "
+    "Stockfish misses the forced mate and -8 vs -11 barely moves expected points. "
+    "Issue #4 (backward analysis with a shared hash / selective deepening) should fix it."
 ))
 def test_qxf7_is_mistake(engine_pool_cleanup):
     assert _classify_with_engine("Qxf7") == "mistake"
@@ -217,3 +219,12 @@ def test_allowing_forced_mate_is_at_least_a_mistake():
         best_move_uci="d2d4", board_before=before, board_after=after, move=move,
     ).label
     assert label == "mistake"
+
+
+@needs_engine
+def test_engine_output_records_search_depth():
+    from engine.stockfish_runner import analyze_position
+    result = analyze_position("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1", multipv=2)
+    assert result["depth"] and result["seldepth"] >= result["depth"]
+    assert result["nodes"] > 0
+    assert len(result["lines"]) == 2

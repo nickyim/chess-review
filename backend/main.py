@@ -22,14 +22,6 @@ async def lifespan(app: FastAPI):
     # Clean up resources on app shutdown
     logger.info("Shutting down Chess Review API...")
 
-    # Clean up progress tracker sessions
-    try:
-        from core.progress import progress_tracker
-        progress_tracker.cleanup_all_sessions()
-        logger.info("Progress tracker cleaned up successfully")
-    except Exception as e:
-        logger.error(f"Error cleaning up progress tracker: {e}")
-
     # Stop pooled Stockfish processes
     try:
         from engine.stockfish_runner import engine_pool
