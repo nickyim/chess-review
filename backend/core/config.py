@@ -53,7 +53,13 @@ class Settings(BaseSettings):
     BOT_PROTECTION_SITEKEY: str = ""
 
     # Chess engine
-    STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes (per API / worker process)
+    # Max concurrent Stockfish processes, per API process and per worker process
+    # (each worker splits a game into this many contiguous blocks). Keep it at or
+    # below the machine's performance-core count minus one. Benchmarked on an
+    # 8-core Apple Silicon Mac (4P + 4E): 2 → ~47 s, 4 → ~46 s, 6 → ~36 s per
+    # 73-ply game, with high run-to-run variance; extra engines land on efficiency
+    # cores and gain little. Raise it on servers with more performance cores.
+    STOCKFISH_POOL_SIZE: int = 2
     # Search limit: a node budget per position when > 0, otherwise fixed depth.
     STOCKFISH_NODES: int = 1_000_000
     STOCKFISH_DEPTH: int = 20

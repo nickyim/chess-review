@@ -319,7 +319,7 @@ ENVIRONMENT=production
 ALLOWED_HOSTS=api.yourdomain.com
 
 # Stockfish engine pool (per API process and per worker process)
-STOCKFISH_POOL_SIZE=2                    # max concurrent Stockfish processes
+STOCKFISH_POOL_SIZE=2                    # max concurrent Stockfish processes per process; keep ≤ performance cores − 1
 STOCKFISH_NODES=1000000                  # node budget per position (0 = use STOCKFISH_DEPTH)
 STOCKFISH_DEPTH=20                       # fallback search depth when STOCKFISH_NODES=0
 STOCKFISH_ACQUIRE_TIMEOUT_SECONDS=30     # wait for a free engine before returning 503
