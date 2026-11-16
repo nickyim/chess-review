@@ -241,3 +241,16 @@ def test_worker_abort_releases_job(queue):
     assert worker.process(queue.claim("test-worker")) == "released"
     row = job_row(job_id)
     assert row["status"] == "queued" and row["attempts"] == 0
+
+
+# --- engine work planning (no engine needed) --------------------------------
+
+def test_plan_engine_assignments_covers_every_ply_once():
+    from analysis.run import plan_engine_assignments
+    for positions, engines in [(73, 2), (10, 3), (1, 4), (5, 5), (0, 2)]:
+        plan = plan_engine_assignments(positions, engines)
+        flat = [p for block in plan for p in block]
+        assert sorted(flat) == list(range(positions))
+        assert len(plan) <= max(1, engines)
+        for block in plan:  # contiguous blocks, forward order (issue #4 may change this)
+            assert block == list(range(block[0], block[0] + len(block)))

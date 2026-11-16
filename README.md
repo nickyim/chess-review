@@ -108,7 +108,8 @@ make dev
 ```
 
 This starts Postgres (Docker, host port 5433), applies migrations, and runs the API at
-`http://127.0.0.1:8000` and the frontend at `http://localhost:3000`. Ctrl-C stops both.
+`http://127.0.0.1:8000`, one analysis worker, and the frontend at `http://localhost:3000`.
+Ctrl-C stops all of them.
 
 Other commands (`make help` lists them all):
 
@@ -119,6 +120,7 @@ Other commands (`make help` lists them all):
 | `make backup` | Dump the local database to `backups/` |
 | `make test` | Run backend tests |
 | `make api` / `make web` | Start only one side |
+| `make worker` | Start an extra analysis worker (more workers = more games in parallel) |
 
 ### Database
 
@@ -179,13 +181,33 @@ The analysis engine implements a sophisticated move evaluation system inspired b
 - **Opening Book Integration**: Professional opening classification and theory
 - **Expected Points Model**: Statistical evaluation based on position value
 
-### Real-time Analysis Pipeline
-1. **Game Parsing**: PGN/FEN/URL input validation and conversion
-2. **Stockfish Integration**: Engine communication with optimized settings
-3. **Progress Tracking**: Server-sent events for live progress updates
-4. **Move Classification**: Each move evaluated against Chess.com V2 criteria
-5. **Statistical Analysis**: Accuracy percentages and performance metrics
-6. **Interactive Results**: Visual board with move-by-move exploration
+### Analysis Pipeline (job queue)
+
+Full-game analysis runs in separate **worker processes**, not in the API:
+
+1. **Enqueue** — `POST /api/games/analyze/comprehensive` validates the PGN, saves the game
+   and an `analysis_jobs` row in one transaction, and returns immediately with a
+   `progress_session_id`. Each user can have at most 3 active analyses.
+2. **Claim** — a worker (`python -m worker`) claims the next job with
+   `SELECT … FOR UPDATE SKIP LOCKED`: user-waiting jobs before background ones, users with
+   nothing running before users who already have a job running, then oldest first.
+3. **Engine phase** — the worker runs Stockfish (MultiPV 2, node budget per position) on
+   every position, renewing its lease every ~10 s. A job whose worker goes silent for
+   60 s is re-queued; each attempt is capped at 5 minutes; after 3 attempts the job fails
+   and the UI offers **Retry**.
+4. **Store** — raw per-ply engine output goes to `analyses.engine_data`; labels computed
+   from it go to `analyses.data`, stamped with `classifier_version`. Saving is idempotent
+   (one analysis per job).
+5. **Progress** — `GET /api/games/progress/{id}` (SSE) reads job state from the database,
+   so it works with any number of API processes and workers. Queued jobs report their
+   position in line.
+6. **Labelling** — `analysis/labelling.py` turns stored engine output + ratings into labels
+   with no engine. When `CLASSIFIER_VERSION` is bumped, games are re-labelled from stored
+   engine data the next time they're opened. `POST /api/classify` exposes the same
+   function for clients that run their own engine (browser, mobile).
+
+Single-move analysis (`/api/games/analyze/move`, used while exploring moves on the board)
+stays a direct API call: it's one position and needs a fast response.
 
 ---
 
@@ -296,21 +318,34 @@ ENVIRONMENT=production
 # Hosts the API will answer to in production (Host header, comma-separated)
 ALLOWED_HOSTS=api.yourdomain.com
 
-# Stockfish engine pool
+# Stockfish engine pool (per API process and per worker process)
 STOCKFISH_POOL_SIZE=2                    # max concurrent Stockfish processes
-STOCKFISH_DEPTH=20                       # search depth per position
+STOCKFISH_NODES=1000000                  # node budget per position (0 = use STOCKFISH_DEPTH)
+STOCKFISH_DEPTH=20                       # fallback search depth when STOCKFISH_NODES=0
 STOCKFISH_ACQUIRE_TIMEOUT_SECONDS=30     # wait for a free engine before returning 503
 
-# Rate limits (per minute; in-memory, per process)
+# Analysis job queue / workers
+ANALYSIS_MAX_ACTIVE_JOBS_PER_USER=3      # queued + running analyses per user
+ANALYSIS_MAX_ATTEMPTS=3                  # attempts before a job is marked failed
+WORKER_LEASE_SECONDS=60                  # silent worker -> job re-queued after this
+WORKER_HEARTBEAT_SECONDS=10              # lease renewal interval
+WORKER_ATTEMPT_TIMEOUT_SECONDS=300       # per-attempt cap
+
+# Rate limits (per minute)
+RATE_LIMIT_BACKEND=postgres              # postgres (shared across processes) | memory (single process)
 RATE_LIMIT_MOVE_ANALYSIS_PER_MIN=30      # per user, single-move analysis
 RATE_LIMIT_GAME_ANALYSIS_PER_MIN=5       # per user, full game analysis
+RATE_LIMIT_CLASSIFY_PER_MIN=120          # per user, /api/classify
 RATE_LIMIT_LOGIN_PER_MIN=5               # per IP, login/register
 RATE_LIMIT_REFRESH_PER_MIN=10            # per IP, token refresh
 ```
 
 In production the app refuses to start if `SECRET_KEY`, `CSRF_SECRET` or
 `JWT_SIGNING_KEY` still have their development defaults, or if `COOKIE_SECURE` is false.
-The rate limiter is in-memory, so run a single worker or move it to Redis before scaling out.
+Rate limits and job state live in Postgres, so you can run several API processes and
+any number of workers (`python -m worker` from `backend/`, each needs the Stockfish
+binary). The queue sits behind a small interface (`backend/jobs/queue.py`) so it can move
+to Redis later if volume requires it.
 
 **Frontend (.env.local):**
 ```env
@@ -344,10 +379,10 @@ and set `COOKIE_SECURE=true`.
 ## 📈 Advanced Features
 
 ### Progress Tracking System
-- **Server-Sent Events**: Real-time progress updates without polling
-- **Background Processing**: Non-blocking analysis with proper resource cleanup
-- **Progress Persistence**: Resume analysis across page refreshes
-- **Error Handling**: Graceful failure recovery with user feedback
+- **Server-Sent Events**: Real-time progress read from the job table
+- **Background Processing**: Separate worker processes; API restarts don't lose jobs
+- **Queue visibility**: "Queued — position N in line" when waiting more than ~3 s
+- **Error Handling**: Automatic retries (3 attempts), then "Analysis failed" with Retry
 
 ### Analysis Customization
 - **Engine Settings**: Configurable Stockfish depth and time limits

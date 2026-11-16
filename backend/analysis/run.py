@@ -1,9 +1,13 @@
 import chess
 import chess.pgn
 import io
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
+import threading
+
+import chess.engine
+
 from engine.stockfish_runner import (
-    run_stockfish_analysis, analyze_position, engine_pool, engine_limit_description, EngineUnavailableError,
+    run_stockfish_analysis, analyze_with_engine, engine_pool, engine_limit_description, EngineUnavailableError,
 )
 from analysis.labelling import (  # noqa: F401  (re-exported for older imports)
     ENGINE_DATA_FORMAT, classify_game, resolve_ratings, _parse_elo,
@@ -113,52 +117,88 @@ class AnalysisCancelled(Exception):
     """Raised when should_stop() asks an in-progress analysis to stop."""
 
 
+def plan_engine_assignments(num_positions: int, num_engines: int) -> List[List[int]]:
+    """Which plies each engine analyzes, and in what order.
+
+    Returns one ordered ply list per engine. Each engine keeps its hash table
+    across its own list (same game), so the order matters. Currently:
+    contiguous blocks analyzed forward. Issue #4 plans to analyze each block
+    backwards (later positions first), which lets the hash carry deep results
+    back to earlier positions; change it here.
+    """
+    num_engines = max(1, min(num_engines, num_positions))
+    size, extra = divmod(num_positions, num_engines)
+    blocks, start = [], 0
+    for i in range(num_engines):
+        end = start + size + (1 if i < extra else 0)
+        blocks.append(list(range(start, end)))
+        start = end
+    return [block for block in blocks if block]
+
+
 def _analyze_all_positions(
     positions: List[Dict[str, Any]],
     on_progress: Optional[Callable[[int, int], None]] = None,
     should_stop: Optional[Callable[[], bool]] = None,
 ) -> List[Dict[str, Any]]:
-    """Run one MultiPV-2 engine search per position, in parallel across the engine pool.
+    """Run one MultiPV-2 engine search per position.
 
-    Each position's result serves twice: as the evaluation *after* the move
-    that led to it, and (best line + second-best line) as the reference for
-    judging the *next* move. Engine-level failures (binary missing, pool
-    exhausted) abort the whole analysis; other per-position failures are
-    recorded on that position. `should_stop` is polled after every position;
-    returning True cancels the remaining searches (AnalysisCancelled).
+    Work is split by plan_engine_assignments: each thread holds one pooled
+    engine for its whole ply list, so positions of the same game share that
+    engine's hash. Each position's result serves twice: as the evaluation
+    *after* the move that led to it, and (best + second-best line) as the
+    reference for judging the *next* move.
+
+    Engine-level failures (binary missing, pool exhausted, engine died) abort
+    the whole analysis; other per-position failures are recorded on that
+    position. `should_stop` is polled after every position; returning True
+    cancels the rest (AnalysisCancelled).
     """
     total = len(positions)
     results: List[Optional[Dict[str, Any]]] = [None] * total
-    done = 0
+    plan = plan_engine_assignments(total, engine_pool.size)
+    game_key = object()  # one "game" per analysis: hash kept within it, cleared between games
+    cancelled = threading.Event()
+    lock = threading.Lock()
+    done = [0]
 
-    with ThreadPoolExecutor(max_workers=max(1, engine_pool.size)) as executor:
-        futures = {
-            executor.submit(analyze_position, position["fen"], 2): index
-            for index, position in enumerate(positions)
-        }
-        try:
-            for future in as_completed(futures):
-                index = futures[future]
+    def run_block(plies: List[int]) -> None:
+        with engine_pool.engine() as engine:
+            for ply in plies:
+                if cancelled.is_set():
+                    raise AnalysisCancelled()
                 try:
-                    results[index] = future.result()
-                except (FileNotFoundError, EngineUnavailableError):
-                    raise
+                    results[ply] = analyze_with_engine(engine, positions[ply]["fen"], 2, game=game_key)
+                except chess.engine.EngineError:
+                    raise  # engine process died or misbehaved: retry the whole job
                 except Exception as e:
-                    results[index] = {
+                    results[ply] = {
                         "best_move": None,
                         "evaluation": None,
                         "lines": [],
                         "error": f"Analysis failed: {str(e)}",
                     }
-                done += 1
+                with lock:
+                    done[0] += 1
+                    count = done[0]
                 if on_progress:
-                    on_progress(done, total)
+                    on_progress(count, total)
                 if should_stop and should_stop():
+                    cancelled.set()
                     raise AnalysisCancelled()
-        except BaseException:
-            for future in futures:
-                future.cancel()
-            raise
+
+    with ThreadPoolExecutor(max_workers=len(plan)) as executor:
+        futures = [executor.submit(run_block, plies) for plies in plan]
+        first_error: Optional[BaseException] = None
+        for future in futures:
+            try:
+                future.result()
+            except BaseException as e:  # stop the other blocks, report the first failure
+                cancelled.set()
+                if first_error is None or isinstance(first_error, AnalysisCancelled):
+                    first_error = e
+        if first_error is not None:
+            raise first_error
 
     return results  # type: ignore[return-value]
 

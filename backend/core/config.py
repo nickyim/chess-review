@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # Chess engine
     STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes (per API / worker process)
     # Search limit: a node budget per position when > 0, otherwise fixed depth.
-    STOCKFISH_NODES: int = 0
+    STOCKFISH_NODES: int = 1_000_000
     STOCKFISH_DEPTH: int = 20
     STOCKFISH_ACQUIRE_TIMEOUT_SECONDS: float = 30.0
 
