@@ -319,12 +319,34 @@ def _analyze_all_positions(positions: List[Dict[str, Any]], progress_session_id:
     return results  # type: ignore[return-value]
 
 
-def _player_elo_from_headers(game_headers: Dict[str, str]) -> int:
-    for key in ("WhiteElo", "BlackElo"):
-        value = game_headers.get(key)
-        if value and value.isdigit():
-            return int(value)
-    return 1500
+DEFAULT_ELO = 1500
+MIN_ELO, MAX_ELO = 100, 3500
+
+
+def _parse_elo(value: Optional[str]) -> Optional[int]:
+    """PGN rating header -> int, or None for missing/"?"/non-numeric/out-of-range values."""
+    if value is None:
+        return None
+    value = str(value).strip()
+    if not value.isdigit():
+        return None
+    elo = int(value)
+    return elo if MIN_ELO <= elo <= MAX_ELO else None
+
+
+def resolve_ratings(game_headers: Dict[str, str], override: Optional[int] = None) -> Dict[str, int]:
+    """Rating to classify each side's moves with.
+
+    An explicit override (the user typed a rating) applies to both sides.
+    Otherwise each side uses its own PGN header (WhiteElo / BlackElo),
+    falling back to DEFAULT_ELO when that header is missing or unusable.
+    """
+    if override is not None:
+        return {"white": override, "black": override}
+    return {
+        "white": _parse_elo(game_headers.get("WhiteElo")) or DEFAULT_ELO,
+        "black": _parse_elo(game_headers.get("BlackElo")) or DEFAULT_ELO,
+    }
 
 
 def _book_classification(i: int) -> MoveClassification:
@@ -344,15 +366,15 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
     
     Args:
         pgn: PGN string of the game
-        player_elo: Player rating for move classification. If None, will try to extract from PGN headers.
+        player_elo: Rating override applied to both players. If None, each side is
+            rated from its own PGN header (WhiteElo / BlackElo), defaulting to 1500.
         progress_session_id: Optional session ID for progress tracking
     """
     try:
         positions = extract_pgn_positions(pgn)
         game = chess.pgn.read_game(io.StringIO(pgn))
         game_headers = dict(game.headers) if game else {}
-        if player_elo is None:
-            player_elo = _player_elo_from_headers(game_headers)
+        ratings = resolve_ratings(game_headers, player_elo)
 
         try:
             engine_results = _analyze_all_positions(positions, progress_session_id)
@@ -379,16 +401,20 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
                 prev_analysis = engine_results[i - 1]
                 prev_board = chess.Board(positions[i - 1]["fen"])
                 board = chess.Board(position["fen"])
+                # Every rating-dependent rule for this move uses the mover's own rating.
+                mover_elo = ratings["white"] if prev_board.turn == chess.WHITE else ratings["black"]
 
-                # Detect opponent errors (feeds the "Miss" classification)
+                # Detect opponent errors (feeds the mover's "Miss" classification).
+                # Uses the mover's rating: Chess.com scales Miss by the rating of the
+                # player who failed to capitalize, i.e. the mover.
                 opponent_made_error = False
                 if evaluation_history and engine_result.get("evaluation"):
                     opponent_made_error = detect_opponent_error(
-                        evaluation_history[-1], engine_result.get("evaluation"), player_elo, i
+                        evaluation_history[-1], engine_result.get("evaluation"), mover_elo, i
                     )
                     if not opponent_made_error and len(evaluation_history) >= 3:
                         opponent_made_error = detect_pattern_based_error(
-                            evaluation_history[-3:], engine_result.get("evaluation"), player_elo, i
+                            evaluation_history[-3:], engine_result.get("evaluation"), mover_elo, i
                         )
 
                 try:
@@ -408,7 +434,7 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
                     board_before=prev_board,
                     board_after=board,
                     move=move,
-                    player_elo=player_elo,
+                    player_elo=mover_elo,
                     opponent_made_error=opponent_made_error,
                     move_number=i,
                 )
@@ -469,7 +495,10 @@ def analyze_pgn_comprehensive(pgn: str, player_elo: int = None, progress_session
         return {
             "type": "pgn_comprehensive",
             "game_headers": game_headers,
-            "player_elo": player_elo,  # Include the actual rating used
+            # Kept as a single number for older frontend code: the override if one
+            # was given, otherwise White's rating. `ratings` has both sides.
+            "player_elo": player_elo if player_elo is not None else ratings["white"],
+            "ratings": ratings,
             "total_positions": len(analyzed_positions),
             "positions": analyzed_positions,
             "moves": [pos["san_move"] for pos in analyzed_positions if pos["san_move"]],  # SAN moves only

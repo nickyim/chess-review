@@ -43,7 +43,7 @@ class GameCreate(BaseModel):
     pgn: Optional[str] = Field(None, max_length=MAX_PGN_CHARS, description="PGN of the chess game")
     fen: Optional[str] = Field(None, max_length=MAX_FEN_CHARS, description="FEN of a key/final position")
     url: Optional[str] = Field(None, description="Source URL (e.g., chess.com)")
-    player_elo: Optional[int] = Field(1500, ge=100, le=3500, description="Player rating for move classification")
+    player_elo: Optional[int] = Field(None, ge=100, le=3500, description="Rating override for both players; if omitted, each side uses its PGN rating (WhiteElo/BlackElo), else 1500")
 
     @model_validator(mode="after")
     def exactly_one_field(self):
@@ -81,7 +81,7 @@ class AnalyzeRequest(BaseModel):
     pgn: Optional[str] = Field(None, max_length=MAX_PGN_CHARS)
     fen: Optional[str] = Field(None, max_length=MAX_FEN_CHARS)
     url: Optional[str] = None
-    player_elo: Optional[int] = Field(1500, ge=100, le=3500, description="Player rating for move classification (optional)")
+    player_elo: Optional[int] = Field(None, ge=100, le=3500, description="Rating override for both players; if omitted, each side uses its PGN rating (WhiteElo/BlackElo), else 1500")
 
     @model_validator(mode="after")
     def exactly_one_field(self):
@@ -182,7 +182,7 @@ async def analyze_and_save(
             run_analysis,
             pgn=game.pgn,
             fen=game.fen,
-            player_elo=body.player_elo or 1500
+            player_elo=body.player_elo
         )
     except EngineUnavailableError:
         raise HTTPException(status_code=503, detail="Analysis engines are busy, try again shortly")
@@ -244,7 +244,7 @@ async def analyze_pgn_comprehensive(
             analysis_result = run_analysis(
                 pgn=body.pgn,
                 comprehensive=True,
-                player_elo=body.player_elo or 1500,
+                player_elo=body.player_elo,
                 progress_session_id=progress_session_id
             )
             
@@ -326,7 +326,7 @@ async def stream_analysis_progress(session_id: str):
 class SingleMoveAnalysisRequest(BaseModel):
     fen: str = Field(..., max_length=MAX_FEN_CHARS, description="FEN position before the move")
     move: str = Field(..., min_length=4, max_length=5, description="Move in UCI format (e.g., 'e2e4')")
-    player_elo: Optional[int] = Field(1500, ge=100, le=3500, description="Player rating for move classification")
+    player_elo: Optional[int] = Field(None, ge=100, le=3500, description="Mover rating for classification; defaults to 1500")
 
 class SingleMoveAnalysisResponse(BaseModel):
     move: str

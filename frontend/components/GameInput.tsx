@@ -15,7 +15,8 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
   const [pgn, setPgn] = useState('')
   const [fen, setFen] = useState('')
   const [url, setUrl] = useState('')
-  const [playerElo, setPlayerElo] = useState(1500)
+  // Optional rating override. Empty = auto: each side uses its own PGN rating (WhiteElo/BlackElo), else 1500.
+  const [playerElo, setPlayerElo] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [analysisProgress, setAnalysisProgress] = useState<{
     current: number
@@ -193,6 +194,13 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
       return
     }
 
+    const eloText = playerElo.trim()
+    const eloOverride = eloText === '' ? null : Number(eloText)
+    if (eloOverride !== null && (!Number.isInteger(eloOverride) || eloOverride < 100 || eloOverride > 3500)) {
+      setError('Rating must be a whole number between 100 and 3500, or left empty')
+      return
+    }
+
     setIsSubmitting(true)
     setError(null)
     setSuccess(null)
@@ -215,7 +223,7 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
           pgn: pgn || undefined,
           fen: fen || undefined,
           url: url || undefined,
-          ...(playerElo !== 1500 && { player_elo: playerElo }), // Only send if user changed it
+          ...(eloOverride !== null && { player_elo: eloOverride }), // Omitted = auto from PGN
         }),
       })
 
@@ -232,7 +240,7 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
       setPgn('')
       setFen('')
       setUrl('')
-      setPlayerElo(1500)
+      setPlayerElo('')
       
       if (isPgnAnalysis && data.progress_session_id) {
         // For PGN analysis, start streaming progress updates
@@ -362,22 +370,23 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
 
         <div>
           <label htmlFor="playerElo" className="block text-sm font-medium text-gray-700 mb-2">
-            Your Rating (optional - will auto-detect from PGN if available)
+            Rating override (optional)
           </label>
           <input
             type="number"
             id="playerElo"
             value={playerElo}
-            onChange={(e) => setPlayerElo(parseInt(e.target.value) || 1500)}
-            min="800"
-            max="3000"
-            step="50"
+            onChange={(e) => setPlayerElo(e.target.value)}
+            min="100"
+            max="3500"
+            step="1"
             className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm focus:outline-none focus:ring-blue-500 focus:border-blue-500"
-            placeholder="1500"
+            placeholder="Auto (from PGN)"
             disabled={isSubmitting}
           />
           <p className="text-xs text-gray-500 mt-1">
-            Your chess rating helps calibrate move analysis. If your PGN contains rating info (WhiteElo/BlackElo), it will be used automatically.
+            Leave empty to rate each player by their own rating from the PGN (WhiteElo/BlackElo), or 1500 if missing.
+            A number here overrides the rating for both players.
           </p>
         </div>
 
