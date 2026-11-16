@@ -64,13 +64,20 @@ function AuthPageContent() {
     // Check if backend is reachable first
     setIsRedirecting(true)
     setOauthError(null)
-    fetch(`${apiBase}/health`, { method: 'GET' })
-      .then(() => {
+    // Give up after 5 s: a hung backend accepts the connection but never answers,
+    // which would otherwise leave the button stuck on "Redirecting..." forever.
+    fetch(`${apiBase}/health`, { method: 'GET', signal: AbortSignal.timeout(5000) })
+      .then((response) => {
+        if (!response.ok) throw new Error(`Health check failed: ${response.status}`)
         window.location.href = `${apiBase}/api/auth/google`
       })
-      .catch(() => {
+      .catch((err) => {
         setIsRedirecting(false)
-        setOauthError('Backend server is not running. Please start the backend server first.')
+        setOauthError(
+          err instanceof DOMException && err.name === 'TimeoutError'
+            ? 'The server is not responding. Please try again in a moment.'
+            : 'Backend server is not running. Please start the backend server first.'
+        )
       })
   }
 
