@@ -29,6 +29,18 @@ def parse_fen(fen: str) -> chess.Board:
         raise ValueError(f"Invalid FEN: {str(e)}")
 
 
+def validate_pgn(pgn: str) -> None:
+    """Raise ValueError unless the PGN parses cleanly and has at least one move.
+    (python-chess logs illegal moves and stops instead of raising.)"""
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    if game is None:
+        raise ValueError("Invalid PGN format")
+    if game.errors:
+        raise ValueError(f"Invalid PGN: {game.errors[0]}")
+    if game.next() is None:
+        raise ValueError("PGN contains no moves")
+
+
 # --- PGN position extraction ---
 def extract_pgn_positions(pgn: str) -> List[Dict[str, Any]]:
     """

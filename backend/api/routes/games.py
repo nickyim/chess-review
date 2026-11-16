@@ -19,7 +19,7 @@ from db.crud import (
     get_game_by_id,
     save_analysis
 )
-from analysis.run import extract_pgn_positions, run_analysis
+from analysis.run import run_analysis, validate_pgn
 from core.config import settings
 from core.rate_limit import per_user_limit
 from engine.stockfish_runner import EngineUnavailableError
@@ -264,9 +264,9 @@ async def analyze_pgn_comprehensive(
     if not body.pgn:
         raise HTTPException(status_code=400, detail="PGN is required for comprehensive analysis")
     try:
-        extract_pgn_positions(body.pgn)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid PGN")
+        validate_pgn(body.pgn)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     def create() -> Dict[str, Any]:
         # Game and job are saved in one transaction.
