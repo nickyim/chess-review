@@ -10,9 +10,8 @@ from pydantic import BaseModel, Field, model_validator
 from typing import List, Optional, Dict, Any
 from sqlalchemy.orm import Session, joinedload
 
-from db.models import Game
+from db.models import Analysis, AnalysisJob, Game
 from core.auth import get_current_user
-from core.progress import progress_tracker
 from db.database import get_db
 from db.crud import (
     get_user_games,
@@ -20,10 +19,12 @@ from db.crud import (
     get_game_by_id,
     save_analysis
 )
-from analysis.run import run_analysis
+from analysis.run import extract_pgn_positions, run_analysis
 from core.config import settings
 from core.rate_limit import per_user_limit
 from engine.stockfish_runner import EngineUnavailableError
+from analysis.labelling import CLASSIFIER_VERSION, classify_game, classify_single_move, classification_to_dict
+from jobs.queue import PRIORITY_USER, TooManyActiveJobs, get_queue
 
 logger = logging.getLogger(__name__)
 
@@ -33,8 +34,8 @@ router = APIRouter()
 MAX_PGN_CHARS = 50_000
 MAX_FEN_CHARS = 100
 
-move_analysis_limit = per_user_limit(settings.RATE_LIMIT_MOVE_ANALYSIS_PER_MIN)
-game_analysis_limit = per_user_limit(settings.RATE_LIMIT_GAME_ANALYSIS_PER_MIN)
+move_analysis_limit = per_user_limit(settings.RATE_LIMIT_MOVE_ANALYSIS_PER_MIN, bucket="move_analysis")
+game_analysis_limit = per_user_limit(settings.RATE_LIMIT_GAME_ANALYSIS_PER_MIN, bucket="game_analysis")
 
 # ----------------------
 # Schemas
@@ -70,12 +71,24 @@ class GameListOut(BaseModel):
         from_attributes = True
 
 
+class JobOut(BaseModel):
+    status: str
+    progress_session_id: str
+    error: Optional[str] = None
+
+
 class PublicGameOut(BaseModel):
     id: int
     fen: Optional[str] = None
     pgn: Optional[str] = None
     created_at: Optional[datetime] = None
     analysis: Optional[dict] = None
+    # Labels were just recomputed with newer classifier rules (beta-only UI note).
+    relabelled: bool = False
+    # Analysis predates stored engine output: can't be re-labelled; offer "Re-analyze".
+    outdated_format: bool = False
+    # Latest analysis job for this game (queued/running/failed), if any.
+    job: Optional[JobOut] = None
 
 class AnalyzeRequest(BaseModel):
     pgn: Optional[str] = Field(None, max_length=MAX_PGN_CHARS)
@@ -131,33 +144,53 @@ async def get_public_game(game_id: int, db: Session = Depends(get_db)):
     )
 
     if not game:
-        print(f"No game found for ID {game_id}")
-        games = db.query(Game).all()
-        print(f"All games in DB: {[g.id for g in games]}")
         raise HTTPException(status_code=404, detail="Game not found")
 
+    latest = max(game.analyses, key=lambda a: (a.created_at, a.id)) if game.analyses else None
     analysis_data = None
-    if game.analyses:
-        raw = game.analyses[0].data
+    relabelled = False
+    outdated_format = False
+    if latest is not None:
+        raw = latest.data
         if isinstance(raw, str):
             try:
-                analysis_data = json.loads(raw)
+                raw = json.loads(raw)
             except json.JSONDecodeError:
-                analysis_data = None
-        elif isinstance(raw, dict):
-            analysis_data = raw
+                raw = None
+        analysis_data = raw if isinstance(raw, dict) else None
 
-    # Optional: enforce public visibility
-    # if not game.is_public:
-    #     raise HTTPException(status_code=403, detail="This game is private")
+        if latest.engine_data:
+            if latest.classifier_version != CLASSIFIER_VERSION:
+                # Rules changed since this game was labelled: recompute labels from
+                # the stored engine output (no Stockfish) and save them.
+                analysis_data = classify_game(latest.engine_data, latest.rating_override)
+                latest.data = analysis_data
+                latest.classifier_version = CLASSIFIER_VERSION
+                db.commit()
+                relabelled = True
+        elif analysis_data and analysis_data.get("type") == "pgn_comprehensive":
+            outdated_format = True
 
+    job = (
+        db.query(AnalysisJob)
+        .filter(AnalysisJob.game_id == game.id)
+        .order_by(AnalysisJob.created_at.desc(), AnalysisJob.id.desc())
+        .first()
+    )
+    job_out = None
+    if job and job.status != "done":
+        job_out = JobOut(status=job.status, progress_session_id=job.public_id,
+                         error=job.error if job.status == "failed" else None)
 
     return PublicGameOut(
         id=game.id,
         fen=game.fen,
         pgn=game.pgn,
         created_at=game.created_at,
-        analysis=analysis_data
+        analysis=analysis_data,
+        relabelled=relabelled,
+        outdated_format=outdated_format,
+        job=job_out,
     )
 
 @router.post("/analyze", response_model=AnalyzeResponse)
@@ -204,6 +237,20 @@ async def analyze_and_save(
     }
 
 
+def _enqueue_or_429(db: Session, game_id: int, user_id: int, rating_override: Optional[int]) -> AnalysisJob:
+    try:
+        return get_queue().enqueue(db, game_id, user_id, priority=PRIORITY_USER, rating_override=rating_override)
+    except TooManyActiveJobs:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                f"You already have {settings.ANALYSIS_MAX_ACTIVE_JOBS_PER_USER} analyses in progress. "
+                "Wait for one to finish before starting another."
+            ),
+        )
+
+
 @router.post("/analyze/comprehensive")
 async def analyze_pgn_comprehensive(
     body: GameCreate,
@@ -211,107 +258,103 @@ async def analyze_pgn_comprehensive(
     current_user = Depends(game_analysis_limit)
 ):
     """
-    Create a comprehensive analysis of a PGN game with real-time progress tracking.
-    Returns immediately with a session_id for progress tracking.
+    Queue a full-game analysis. Returns immediately; a worker process does the
+    engine work. `progress_session_id` is the job's id for the progress stream.
     """
     if not body.pgn:
         raise HTTPException(status_code=400, detail="PGN is required for comprehensive analysis")
+    try:
+        extract_pgn_positions(body.pgn)
+    except ValueError:
+        raise HTTPException(status_code=400, detail="Invalid PGN")
 
-    # Save the game first
-    game_id = save_game(
-        db=db,
-        user_id=current_user.id,
-        pgn=body.pgn,
-        fen=body.fen,
-        url=body.url
+    def create() -> Dict[str, Any]:
+        # Game and job are saved in one transaction.
+        game = Game(user_id=current_user.id, pgn=body.pgn, fen=body.fen, url=body.url)
+        db.add(game)
+        db.flush()
+        job = _enqueue_or_429(db, game.id, current_user.id, body.player_elo)
+        db.commit()
+        return {"game_id": game.id, "progress_session_id": job.public_id}
+
+    created = await run_in_threadpool(create)
+    return {**created, "message": "Analysis queued. Use the progress endpoint to track status."}
+
+
+@router.post("/{game_id}/analyze")
+async def reanalyze_game(
+    game_id: int,
+    db: Session = Depends(get_db),
+    current_user = Depends(game_analysis_limit)
+):
+    """Queue a new full analysis of an existing game (Retry after a failure, or
+    Re-analyze an old-format analysis). Owner only."""
+    game = get_game_by_id(db, game_id)
+    if not game or game.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Game not found")
+    if not game.pgn:
+        raise HTTPException(status_code=400, detail="Only PGN games can be re-analyzed")
+    latest = (
+        db.query(Analysis).filter(Analysis.game_id == game_id)
+        .order_by(Analysis.created_at.desc(), Analysis.id.desc()).first()
     )
-    
-    # Create a progress session
-    progress_session_id = progress_tracker.create_session()
-    
-    # Start analysis in background with simpler thread approach (to avoid semaphore leaks)
-    import threading
-    from db.database import SessionLocal
-    
-    def run_background_analysis():
-        """Background analysis function with proper resource cleanup"""
-        db_session = None
-        try:
-            # Create a new database session for this thread
-            db_session = SessionLocal()
-            
-            # Run the analysis with progress tracking
-            analysis_result = run_analysis(
-                pgn=body.pgn,
-                comprehensive=True,
-                player_elo=body.player_elo,
-                progress_session_id=progress_session_id
-            )
-            
-            # Save comprehensive analysis
-            save_analysis(db_session, game_id=game_id, data=analysis_result)
-            logger.info("Analysis completed successfully for game %s", game_id)
 
-        except Exception as e:
-            logger.exception("Background analysis error for game %s", game_id)
-            # Mark session as failed
-            busy = isinstance(e, EngineUnavailableError)
-            try:
-                progress_tracker.update_progress(
-                    progress_session_id,
-                    current=0,
-                    total=1,
-                    description="Analysis failed: engines are busy, try again shortly" if busy else "Analysis failed"
-                )
-            except:
-                pass
-        finally:
-            # Ensure proper cleanup
-            if db_session:
-                try:
-                    db_session.close()
-                except:
-                    pass
-            
-            # Clean up progress session with delay to allow frontend to read final state
-            import time
-            time.sleep(2)  # Give frontend time to read completion status
-            try:
-                progress_tracker.cleanup_session(progress_session_id)
-            except:
-                pass
-    
-    # Use simple daemon thread (avoids ThreadPoolExecutor semaphore issues)
-    thread = threading.Thread(target=run_background_analysis, daemon=True)
-    thread.start()
+    def create() -> Dict[str, Any]:
+        job = _enqueue_or_429(db, game.id, current_user.id, latest.rating_override if latest else None)
+        db.commit()
+        return {"game_id": game.id, "progress_session_id": job.public_id}
 
+    return await run_in_threadpool(create)
+
+
+def _progress_event(job: Dict[str, Any]) -> Dict[str, Any]:
+    """Progress event in the shape the frontend has always read
+    (current/total/percentage/description/completed), plus job status fields."""
+    status_ = job["status"]
+    total = job["progress_total"] or 0
+    current = job["progress_done"] or 0
+    if status_ == "done":
+        total = total or 1
+        current = total
+    descriptions = {
+        "queued": "Waiting for an analysis engine...",
+        "running": "Analyzing positions",
+        "done": "Analysis complete",
+        "failed": "Analysis failed",
+    }
     return {
-        "game_id": game_id,
-        "progress_session_id": progress_session_id,
-        "message": "Analysis started. Use progress endpoint to track status."
+        "status": status_,
+        "game_id": job["game_id"],
+        "current": current,
+        "total": total,
+        "percentage": int(current / total * 100) if total else 0,
+        "description": descriptions.get(status_, status_),
+        "completed": status_ == "done",
+        "queue_position": job.get("queue_position"),
+        "failure": job.get("error") if status_ == "failed" else None,
     }
 
 
-# New endpoint for streaming progress updates
 @router.get("/progress/{session_id}")
 async def stream_analysis_progress(session_id: str):
     """
-    Stream real-time progress updates for analysis using Server-Sent Events
+    Server-Sent Events: job progress read from the database every 500 ms, so it
+    works no matter which API process or worker handles the job. Ends when the
+    job is done or failed.
     """
+    queue = get_queue()
+
     async def generate():
         while True:
-            progress = progress_tracker.get_progress(session_id)
-            if not progress:
+            job = await run_in_threadpool(queue.status, session_id)
+            if not job:
                 yield f"data: {json.dumps({'error': 'Session not found'})}\n\n"
                 break
-                
-            yield f"data: {json.dumps(progress)}\n\n"
-            
-            if progress.get("completed", False):
+            yield f"data: {json.dumps(_progress_event(job))}\n\n"
+            if job["status"] in ("done", "failed"):
                 break
-                
-            await asyncio.sleep(0.5)  # Update every 500ms
-    
+            await asyncio.sleep(0.5)
+
     return StreamingResponse(
         generate(),
         media_type="text/plain",
@@ -339,7 +382,6 @@ class SingleMoveAnalysisResponse(BaseModel):
 def _analyze_single_move(board_before: chess.Board, move: chess.Move, player_elo: int) -> Dict[str, Any]:
     """Blocking engine work for /analyze/move; runs in a worker thread."""
     from engine.stockfish_runner import analyze_position
-    from analysis.classifier import classify_move
 
     board_after = board_before.copy()
     board_after.push(move)
@@ -348,33 +390,19 @@ def _analyze_single_move(board_before: chess.Board, move: chess.Move, player_elo
     # best play, and the second-best line (for "only good move" detection).
     analysis_before = analyze_position(board_before.fen(), multipv=2)
     best_move_uci = analysis_before.get("best_move")
-    lines_before = analysis_before.get("lines") or []
     analysis_after = analyze_position(board_after.fen(), multipv=1)
 
     classification_dict = None
     try:
-        classification = classify_move(
-            eval_before=analysis_before.get("evaluation"),
-            eval_after=analysis_after.get("evaluation"),
-            best_eval=analysis_before.get("evaluation"),
-            best_move_uci=best_move_uci,
-            second_best_eval=lines_before[1]["evaluation"] if len(lines_before) > 1 else None,
-            board_before=board_before,
-            board_after=board_after,
-            move=move,
+        # Same pure labelling function as full-game analysis and /api/classify.
+        classification = classify_single_move(
+            board_before.fen(), move.uci(), analysis_before, analysis_after,
             player_elo=player_elo,
             # Without the preceding move we can't tell if the opponent just erred,
             # so "miss" can't be detected here.
             opponent_made_error=False,
-            move_number=board_before.fullmove_number,
         )
-        classification_dict = {
-            "label": classification.label,
-            "delta_ep": classification.delta_ep,
-            "color": classification.color,
-            "icon": classification.icon,
-            "description": classification.description,
-        }
+        classification_dict = classification_to_dict(classification)
     except Exception:
         logger.exception("Move classification failed for %s on %s", move.uci(), board_before.fen())
 

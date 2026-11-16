@@ -104,15 +104,75 @@ class Game(Base):
 
 
 class Analysis(Base):
+    """One analysis of a game.
+
+    `data` is what the frontend renders: positions + engine results + labels.
+    For analyses produced by the job queue, `engine_data` additionally holds the
+    raw per-ply engine output (no labels), so labels can be recomputed with
+    newer classifier rules without running Stockfish again. `classifier_version`
+    records which rules produced the labels in `data`.
+    Rows saved before the job queue have engine_data = NULL ("outdated format").
+    """
     __tablename__ = 'analyses'
 
     id = Column(Integer, primary_key=True)
     game_id = Column(Integer, ForeignKey('games.id'), nullable=False)
-    data = Column(JSONB, nullable=False)             # Engine analysis, move-by-move or position-based
+    data = Column(JSONB, nullable=False)             # Rendered analysis: positions, evals, labels
+    engine_data = Column(JSONB, nullable=True)       # Raw engine output per ply (no labels)
+    classifier_version = Column(Integer, nullable=True)
+    rating_override = Column(Integer, nullable=True)  # player_elo the user typed, if any
+    # The job that produced this row; unique so re-running a job overwrites instead of duplicating.
+    job_id = Column(Integer, ForeignKey('analysis_jobs.id', ondelete='SET NULL', name='fk_analyses_job_id'), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     # Relationships
     game = relationship("Game", back_populates="analyses")
+
+    __table_args__ = (UniqueConstraint('job_id', name='uq_analyses_job_id'),)
+
+
+class AnalysisJob(Base):
+    """A queued/running/finished full-game analysis. Workers claim rows with
+    SELECT ... FOR UPDATE SKIP LOCKED (see jobs/queue.py)."""
+    __tablename__ = 'analysis_jobs'
+
+    id = Column(Integer, primary_key=True)
+    public_id = Column(String(36), unique=True, nullable=False)  # unguessable id for the progress stream
+    game_id = Column(Integer, ForeignKey('games.id', ondelete='CASCADE'), nullable=False)
+    user_id = Column(Integer, ForeignKey('users.id', ondelete='CASCADE'), nullable=False)
+    priority = Column(Integer, nullable=False, default=0, server_default='0')        # 0 = user waiting, 1 = background
+    status = Column(String(16), nullable=False, default='queued', server_default='queued')  # queued|running|done|failed
+    rating_override = Column(Integer, nullable=True)
+    progress_done = Column(Integer, nullable=False, default=0, server_default='0')
+    progress_total = Column(Integer, nullable=False, default=0, server_default='0')
+    attempts = Column(Integer, nullable=False, default=0, server_default='0')
+    max_attempts = Column(Integer, nullable=False, default=3, server_default='3')
+    lease_expires_at = Column(DateTime(timezone=True), nullable=True)
+    worker_id = Column(String(128), nullable=True)
+    error = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (
+        Index('idx_analysis_jobs_claim', 'status', 'priority', 'created_at'),
+        Index('idx_analysis_jobs_user_status', 'user_id', 'status'),
+        Index('idx_analysis_jobs_game', 'game_id'),
+    )
+
+
+class RateLimitEvent(Base):
+    """One request counted by a rate limiter (sliding window, shared across API processes)."""
+    __tablename__ = 'rate_limit_events'
+
+    id = Column(Integer, primary_key=True)
+    bucket = Column(String(64), nullable=False)
+    key = Column(String(128), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index('idx_rate_limit_events_lookup', 'bucket', 'key', 'created_at'),
+    )
 
 
 # Index for faster lookups on Analysis by game_id

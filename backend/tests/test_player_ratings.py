@@ -6,7 +6,7 @@ functions are patched to record which rating they were called with.
 
 import pytest
 
-from analysis import run
+from analysis import labelling, run
 from analysis.classifier import MoveClassification
 
 # 12 plies so moves past the opening "book" window (ply > 8) reach classify_move.
@@ -22,7 +22,7 @@ def pgn(white_elo=None, black_elo=None):
     return "\n".join(headers) + "\n\n" + MOVES
 
 
-def _fake_engine(positions, progress_session_id):
+def _fake_engine(positions, on_progress=None, should_stop=None):
     return [
         {"best_move": None, "evaluation": {"type": "cp", "value": 20}, "lines": []}
         for _ in positions
@@ -44,9 +44,9 @@ def recorded(monkeypatch):
         return False
 
     monkeypatch.setattr(run, "_analyze_all_positions", _fake_engine)
-    monkeypatch.setattr(run, "classify_move", fake_classify)
-    monkeypatch.setattr(run, "detect_opponent_error", fake_opponent_error)
-    monkeypatch.setattr(run, "detect_pattern_based_error", lambda *a, **k: False)
+    monkeypatch.setattr(labelling, "classify_move", fake_classify)
+    monkeypatch.setattr(labelling, "detect_opponent_error", fake_opponent_error)
+    monkeypatch.setattr(labelling, "detect_pattern_based_error", lambda *a, **k: False)
     return calls
 
 

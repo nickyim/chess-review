@@ -135,6 +135,24 @@ def _terminal_eval(board: chess.Board) -> Optional[Dict[str, Any]]:
     return None
 
 
+def engine_limit(depth: Optional[int] = None) -> chess.engine.Limit:
+    """Search limit for every analysis: a node budget (STOCKFISH_NODES > 0,
+    predictable cost per position, as Lichess fishnet and Chess.com do), else
+    a fixed depth (STOCKFISH_DEPTH). An explicit `depth` argument wins."""
+    if depth:
+        return chess.engine.Limit(depth=depth)
+    if settings.STOCKFISH_NODES > 0:
+        return chess.engine.Limit(nodes=settings.STOCKFISH_NODES)
+    return chess.engine.Limit(depth=settings.STOCKFISH_DEPTH)
+
+
+def engine_limit_description() -> Dict[str, int]:
+    """The active search limit, recorded with stored engine data."""
+    if settings.STOCKFISH_NODES > 0:
+        return {"nodes": settings.STOCKFISH_NODES}
+    return {"depth": settings.STOCKFISH_DEPTH}
+
+
 def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) -> Dict[str, Any]:
     """Evaluate a position and return the engine's top `multipv` moves.
 
@@ -147,7 +165,7 @@ def analyze_position(fen: str, multipv: int = 1, depth: Optional[int] = None) ->
     if terminal is not None:
         return {"best_move": None, "evaluation": terminal, "lines": []}
 
-    limit = chess.engine.Limit(depth=depth or settings.STOCKFISH_DEPTH)
+    limit = engine_limit(depth)
     try:
         with engine_pool.engine() as engine:
             infos = engine.analyse(board, limit, multipv=multipv)

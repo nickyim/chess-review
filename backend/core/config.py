@@ -53,13 +53,26 @@ class Settings(BaseSettings):
     BOT_PROTECTION_SITEKEY: str = ""
 
     # Chess engine
-    STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes
+    STOCKFISH_POOL_SIZE: int = 2  # max concurrent Stockfish processes (per API / worker process)
+    # Search limit: a node budget per position when > 0, otherwise fixed depth.
+    STOCKFISH_NODES: int = 0
     STOCKFISH_DEPTH: int = 20
     STOCKFISH_ACQUIRE_TIMEOUT_SECONDS: float = 30.0
 
     # Analysis rate limits (per user)
     RATE_LIMIT_MOVE_ANALYSIS_PER_MIN: int = 30
     RATE_LIMIT_GAME_ANALYSIS_PER_MIN: int = 5
+    RATE_LIMIT_CLASSIFY_PER_MIN: int = 120
+    # "postgres" (shared across API processes) or "memory" (single process only)
+    RATE_LIMIT_BACKEND: str = "postgres"
+
+    # Analysis job queue / workers
+    ANALYSIS_MAX_ACTIVE_JOBS_PER_USER: int = 3
+    ANALYSIS_MAX_ATTEMPTS: int = 3
+    WORKER_LEASE_SECONDS: int = 60          # job is re-queued if its worker is silent this long
+    WORKER_HEARTBEAT_SECONDS: float = 10.0  # how often a worker renews its lease
+    WORKER_ATTEMPT_TIMEOUT_SECONDS: int = 300  # per-attempt cap
+    WORKER_POLL_SECONDS: float = 1.0        # idle wait between claim attempts
 
     # Google OAuth
     GOOGLE_CLIENT_ID: str
