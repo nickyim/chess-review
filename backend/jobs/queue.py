@@ -103,7 +103,7 @@ class PostgresJobQueue:
         """Current state of a job, for the progress stream."""
         with self._engine.connect() as conn:
             row = conn.execute(text(
-                "SELECT id, game_id, status, progress_done, progress_total, error, priority, created_at "
+                "SELECT id, game_id, user_id, status, progress_done, progress_total, error, priority, created_at "
                 "FROM analysis_jobs WHERE public_id = :pid"
             ), {"pid": public_id}).mappings().first()
             if not row:

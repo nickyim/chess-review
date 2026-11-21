@@ -139,33 +139,25 @@ export default function GameInput({ onGameSubmitted, onProgressUpdate, onSubmitt
         )
         
         if (response.ok) {
-          await response.json() // Just to consume the response
-          
-          // Check if analysis exists (game has been analyzed)
-          const analysisResponse = await fetch(
-            `${process.env.NEXT_PUBLIC_API_BASE_URL}/api/games/public/${gameId}`
-          )
-          
-          if (analysisResponse.ok) {
-            const publicData = await analysisResponse.json()
+          // The owner-only game endpoint includes the latest analysis.
+          const gameData = await response.json()
+
+          if (gameData.analysis) {
+            // Analysis is complete
+            clearInterval(pollInterval)
+            setIsSubmitting(false)
+            setSuccess('Game analyzed successfully!')
             
-            if (publicData.analysis) {
-              // Analysis is complete
-              clearInterval(pollInterval)
-              setIsSubmitting(false)
-              setSuccess('Game analyzed successfully!')
-              
-              // Refresh game history
-              if (onProgressUpdate) {
-                onProgressUpdate()
-              }
-              
-              // Call completion callback
-              if (onGameSubmitted) {
-                onGameSubmitted(gameId)
-              }
-              return
+            // Refresh game history
+            if (onProgressUpdate) {
+              onProgressUpdate()
             }
+            
+            // Call completion callback
+            if (onGameSubmitted) {
+              onGameSubmitted(gameId)
+            }
+            return
           }
         }
       } catch (error) {

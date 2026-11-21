@@ -6,8 +6,7 @@ import { useSelector } from 'react-redux'
 import { selectAccessToken } from '@/lib/slices/authSlice'
 import GameClient from './GameClient'
 import AnalysisStatusBanner, { GameJobStatus } from '@/components/AnalysisStatusBanner'
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL
+import { gamesApi } from '@/lib/api'
 
 interface Game {
   id: number
@@ -68,18 +67,9 @@ export default function GamePage() {
 
       try {
         setLoading(true)
-        const response = await fetch(`${API_BASE}/api/games/public/${gameId}`, {
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          credentials: 'include',
-        })
-        
-        if (!response.ok) {
-          throw new Error('Failed to fetch game')
-        }
-        
-        const data = await response.json()
+        // Owner-only endpoint; the API client attaches the access token and
+        // refreshes it if it has expired.
+        const data = await gamesApi.getGame(gameId)
         setGame(data)
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to fetch game')

@@ -124,7 +124,7 @@ def test_queued_event_includes_queue_position(client, user_id):
 
 
 def test_unknown_progress_session(client):
-    assert read_events(client, "nope") == [{"error": "Session not found"}]
+    assert client.get("/api/games/progress/nope").status_code == 404
 
 
 # --- opening a game ------------------------------------------------------------
@@ -134,20 +134,20 @@ def test_outdated_labels_are_recomputed_on_open(client, user_id):
     engine_data = fake_engine_data()
     analysis_id = insert_analysis(game, {"type": "pgn_comprehensive", "positions": ["stale"]},
                                   engine_data, version=CLASSIFIER_VERSION - 1)
-    r = client.get(f"/api/games/public/{game}").json()
+    r = client.get(f"/api/games/{game}").json()
     assert r["relabelled"] is True and r["outdated_format"] is False
     assert r["analysis"] == classify_game(engine_data)
     with engine.connect() as conn:
         version = conn.execute(text("select classifier_version from analyses where id = :i"),
                                {"i": analysis_id}).scalar_one()
     assert version == CLASSIFIER_VERSION
-    assert client.get(f"/api/games/public/{game}").json()["relabelled"] is False  # only once
+    assert client.get(f"/api/games/{game}").json()["relabelled"] is False  # only once
 
 
 def test_old_format_analysis_is_flagged(client, user_id):
     game = make_game(user_id, SHORT_GAME)
     insert_analysis(game, {"type": "pgn_comprehensive", "positions": []})
-    r = client.get(f"/api/games/public/{game}").json()
+    r = client.get(f"/api/games/{game}").json()
     assert r["outdated_format"] is True and r["relabelled"] is False
 
 
@@ -155,7 +155,7 @@ def test_latest_analysis_is_shown(client, user_id):
     game = make_game(user_id, SHORT_GAME)
     insert_analysis(game, {"type": "pgn_comprehensive", "positions": [], "marker": "old"})
     insert_analysis(game, {"type": "pgn_comprehensive", "positions": [], "marker": "new"})
-    assert client.get(f"/api/games/public/{game}").json()["analysis"]["marker"] == "new"
+    assert client.get(f"/api/games/{game}").json()["analysis"]["marker"] == "new"
 
 
 def test_failed_job_is_reported_and_retry_queues_a_new_one(client, user_id):
@@ -165,13 +165,13 @@ def test_failed_job_is_reported_and_retry_queues_a_new_one(client, user_id):
         job = queue.claim("w")
         queue.fail_attempt(job.id, "w", "engine crashed")
     game = body["game_id"]
-    shown = client.get(f"/api/games/public/{game}").json()["job"]
+    shown = client.get(f"/api/games/{game}").json()["job"]
     assert shown["status"] == "failed" and shown["error"] == "engine crashed"
 
     retry = client.post(f"/api/games/{game}/analyze")
     assert retry.status_code == 200
     assert retry.json()["progress_session_id"] != body["progress_session_id"]
-    assert client.get(f"/api/games/public/{game}").json()["job"]["status"] == "queued"
+    assert client.get(f"/api/games/{game}").json()["job"]["status"] == "queued"
 
 
 def test_retry_is_owner_only(client):
