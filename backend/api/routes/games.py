@@ -77,10 +77,11 @@ class JobOut(BaseModel):
     error: Optional[str] = None
 
 
-class PublicGameOut(BaseModel):
+class GameDetailOut(BaseModel):
     id: int
     fen: Optional[str] = None
     pgn: Optional[str] = None
+    url: Optional[str] = None
     created_at: Optional[datetime] = None
     analysis: Optional[dict] = None
     # Labels were just recomputed with newer classifier rules (beta-only UI note).
@@ -120,29 +121,23 @@ async def list_games(
     return {"games": [GameOut.model_validate(g) for g in games]}
 
 
-@router.get("/{game_id}", response_model=GameOut)
-async def get_private_game(
+@router.get("/{game_id}", response_model=GameDetailOut)
+async def get_game(
     game_id: int,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user)
 ):
-    """Private route — only game owner can see."""
-    game = get_game_by_id(db, game_id)
-    if not game or game.user_id != current_user.id:
-        raise HTTPException(status_code=404, detail="Game not found")
-    return GameOut.model_validate(game)
-
-
-# ---------- PUBLIC ROUTE ----------
-@router.get("/public/{game_id}", response_model=PublicGameOut)
-async def get_public_game(game_id: int, db: Session = Depends(get_db)):
+    """The owner's game with its latest analysis. Owner only: other users' games
+    return 404. Opening a game whose labels are outdated re-labels it (a write),
+    which therefore only ever happens on the owner's authenticated request."""
     game = (
         db.query(Game)
         .options(joinedload(Game.analyses))
-        .filter(Game.id == game_id)
+        .filter(Game.id == game_id, Game.user_id == current_user.id)
         .first()
     )
 
+    # Other users' games look exactly like missing ones (don't reveal existence).
     if not game:
         raise HTTPException(status_code=404, detail="Game not found")
 
@@ -182,10 +177,11 @@ async def get_public_game(game_id: int, db: Session = Depends(get_db)):
         job_out = JobOut(status=job.status, progress_session_id=job.public_id,
                          error=job.error if job.status == "failed" else None)
 
-    return PublicGameOut(
+    return GameDetailOut(
         id=game.id,
         fen=game.fen,
         pgn=game.pgn,
+        url=game.url,
         created_at=game.created_at,
         analysis=analysis_data,
         relabelled=relabelled,
@@ -336,17 +332,27 @@ def _progress_event(job: Dict[str, Any]) -> Dict[str, Any]:
 
 
 @router.get("/progress/{session_id}")
-async def stream_analysis_progress(session_id: str):
+async def stream_analysis_progress(session_id: str, current_user=Depends(get_current_user)):
     """
     Server-Sent Events: job progress read from the database every 500 ms, so it
     works no matter which API process or worker handles the job. Ends when the
     job is done or failed.
+
+    Owner only. Browsers' EventSource can't send an Authorization header, so the
+    frontend reads this stream with fetch() instead (see lib/analysisJobs.ts).
     """
     queue = get_queue()
 
+    first = await run_in_threadpool(queue.status, session_id)
+    # Unknown jobs and other users' jobs are indistinguishable.
+    if not first or first.get("user_id") != current_user.id:
+        raise HTTPException(status_code=404, detail="Session not found")
+
     async def generate():
+        job = first
         while True:
-            job = await run_in_threadpool(queue.status, session_id)
+            if job is None:
+                job = await run_in_threadpool(queue.status, session_id)
             if not job:
                 yield f"data: {json.dumps({'error': 'Session not found'})}\n\n"
                 break
@@ -354,6 +360,7 @@ async def stream_analysis_progress(session_id: str):
             if job["status"] in ("done", "failed"):
                 break
             await asyncio.sleep(0.5)
+            job = None  # re-read on the next iteration
 
     return StreamingResponse(
         generate(),

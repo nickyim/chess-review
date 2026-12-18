@@ -1,5 +1,8 @@
 // Client helpers for queued full-game analyses (job queue, see backend issue #8).
 
+import { store } from './store'
+import { selectAccessToken } from './slices/authSlice'
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:8000'
 
 // Show "Queued — position N" only if the wait lasts longer than this.
@@ -25,38 +28,108 @@ export interface JobProgressHandlers {
   onStreamError?: (message: string) => void
 }
 
-/** Subscribe to a job's progress stream. Returns a function that closes it. */
-export function streamJobProgress(sessionId: string, handlers: JobProgressHandlers): () => void {
-  const source = new EventSource(`${API_BASE}/api/games/progress/${sessionId}`)
-  const close = () => source.close()
+/**
+ * Subscribe to a job's progress stream. Returns a function that closes it.
+ *
+ * The stream is owner-only, and EventSource can't send an Authorization header,
+ * so this reads the Server-Sent Events stream with fetch() + a body reader.
+ */
+export function streamJobProgress(
+  sessionId: string,
+  handlers: JobProgressHandlers,
+  accessToken?: string | null
+): () => void {
+  const controller = new AbortController()
+  let closed = false
+  const close = () => {
+    closed = true
+    controller.abort()
+  }
+  const lostConnection = 'Progress streaming connection lost. Please check your game history for results.'
 
-  source.onmessage = (message) => {
+  // Returns true when the stream should stop.
+  const handleEvent = (data: string): boolean => {
     let event: JobProgressEvent
     try {
-      event = JSON.parse(message.data)
+      event = JSON.parse(data)
     } catch {
-      return
+      return false
     }
     if (event.error) {
-      close()
       handlers.onStreamError?.(event.error)
-      return
+      return true
     }
     if (event.status === 'failed') {
-      close()
       handlers.onFailed?.(event.failure || 'Analysis failed')
-      return
+      return true
     }
     handlers.onProgress?.(event)
     if (event.completed) {
-      close()
       handlers.onDone?.(event)
+      return true
     }
+    return false
   }
-  source.onerror = () => {
-    close()
-    handlers.onStreamError?.('Progress streaming connection lost. Please check your game history for results.')
+
+  const run = async () => {
+    const token = accessToken ?? selectAccessToken(store.getState())
+    let response: Response
+    try {
+      response = await fetch(`${API_BASE}/api/games/progress/${sessionId}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: 'include',
+        signal: controller.signal,
+      })
+    } catch {
+      if (!closed) handlers.onStreamError?.(lostConnection)
+      return
+    }
+    if (!response.ok || !response.body) {
+      if (!closed) {
+        handlers.onStreamError?.(
+          response.status === 401
+            ? 'Your session expired. Please sign in again.'
+            : response.status === 404
+              ? 'Analysis not found.'
+              : lostConnection
+        )
+      }
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (!closed) {
+        const { value, done } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        // SSE events are separated by a blank line; each "data:" line is the payload.
+        let sep: number
+        while ((sep = buffer.indexOf('\n\n')) !== -1) {
+          const rawEvent = buffer.slice(0, sep)
+          buffer = buffer.slice(sep + 2)
+          const data = rawEvent
+            .split('\n')
+            .filter((line) => line.startsWith('data:'))
+            .map((line) => line.slice(5).trimStart())
+            .join('\n')
+          if (data && handleEvent(data)) {
+            close()
+            return
+          }
+        }
+      }
+    } catch {
+      if (!closed) handlers.onStreamError?.(lostConnection)
+      return
+    }
+    // Stream ended without a final event.
+    if (!closed) handlers.onStreamError?.(lostConnection)
   }
+
+  void run()
   return close
 }
 
